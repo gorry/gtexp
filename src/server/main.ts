@@ -21,6 +21,7 @@ import { importOsmPois } from './osmpoi';
 import { buildPoiKeys, listEntries, listNames } from './lists';
 import { deleteSwarm, deleteTakeout, deleteTimeline } from './purge';
 import { deleteUserData, exportUserData, importUserData } from './userdata';
+import { findMapsShortLink, resolveMapsShortLink } from './mapslink';
 import { ICON_MAX_BYTES, deleteIcon, iconType, iconVersion, readIcon, saveIcon } from './usericon';
 import { CONTENT_TYPES, EXPORT_FORMATS, render, type ExportData, type ExportFormat } from './exporter';
 import type { ClientConfig, PlaceKind, PlaceNote, PlaceSort, SearchGroup, SearchTarget, ZipImportResult } from '../shared/types';
@@ -333,7 +334,7 @@ function sharedPlaceName(title: string, text: string): string {
  * 共有で送られてきたフォームから、地点の名前を取る（大きいものは読まない）。エクスポートファイル（JSON・gzip・zip）が
  * 付いていれば空（受け取れないので取り込みの画面へ）。地点の共有がテキストのファイルとして届いたときは、その中身も読む（sw.js と同じ）
  */
-async function sharedPlaceNameFromForm(req: IncomingMessage): Promise<string> {
+async function sharedPlaceFromForm(req: IncomingMessage): Promise<{ name: string; link: string }> {
   const form = await new Request('http://localhost/', {
     method: 'POST',
     headers: { 'content-type': String(req.headers['content-type'] ?? '') },
@@ -346,10 +347,12 @@ async function sharedPlaceNameFromForm(req: IncomingMessage): Promise<string> {
     const head = Buffer.from(await file.slice(0, 64).arrayBuffer());
     const start = head.toString('utf8').replace(/^﻿/, '').trimStart();
     const isExport = (head[0] === 0x1f && head[1] === 0x8b) || (head[0] === 0x50 && head[1] === 0x4b) || start.startsWith('{') || start.startsWith('[');
-    if (isExport || file.size === 0 || file.size >= 64 * 1024) return '';
+    if (isExport || file.size === 0 || file.size >= 64 * 1024) return { name: '', link: '' };
     text = `${text}\n${await file.text()}`;
   }
-  return sharedPlaceName(String(form.get('title') ?? ''), text);
+  const title = String(form.get('title') ?? '');
+  const url = String(form.get('url') ?? '');
+  return { name: sharedPlaceName(title, text), link: findMapsShortLink(`${title}\n${text}\n${url}`) };
 }
 
 /** 取り込みか住所の割り当てを処理中の利用者 */
@@ -506,9 +509,20 @@ async function route(config: Config, shared: DatabaseSync, req: IncomingMessage,
   if (!path.startsWith('/api/')) {
     if (method === 'POST' && path === '/share-target') {
       // 通常は Service Worker が受け取る。届いてしまったとき（Service Worker がまだ動いていない）は、地点の共有なら
-      // その名前で場所の一覧を開き、ファイルは受け取れないので取り込み画面へ案内する
-      const name = await sharedPlaceNameFromForm(req).catch(() => '');
-      res.writeHead(303, { Location: name ? `/#/places?q=${encodeURIComponent(name)}&area=0&shared=1` : '/#/import?share=failed' });
+      // その名前で場所の一覧を開き、ファイルは受け取れないので取り込み画面へ案内する。
+      // Google マップの短縮 URL だけのときは、ログインしていれば転送先から名前を取る（sw.js と同じ）
+      const place = await sharedPlaceFromForm(req).catch(() => ({ name: '', link: '' }));
+      let name = place.name;
+      if (!name && place.link && loggedInUser(req, config.sessionSecret, (n) => getUser(shared, n)?.sessionKey ?? null)) {
+        name = await resolveMapsShortLink(place.link);
+      }
+      res.writeHead(303, {
+        Location: name
+          ? `/#/places?q=${encodeURIComponent(name)}&area=0&shared=1`
+          : place.link
+            ? '/#/places?area=0&shared=noname'
+            : '/#/import?share=failed',
+      });
       res.end();
       return;
     }
@@ -609,6 +623,12 @@ async function route(config: Config, shared: DatabaseSync, req: IncomingMessage,
       sendJson(res, 200, { icon: null });
       return;
     }
+  }
+  if (path === '/api/maps-link' && method === 'GET') {
+    // 共有された Google マップの短縮 URL から、地点の名前を取る（sw.js が使う）。問い合わせるのは短縮 URL とその転送先だけ
+    const link = findMapsShortLink(url.searchParams.get('url') ?? '');
+    sendJson(res, 200, { name: link ? await resolveMapsShortLink(link) : '' });
+    return;
   }
   if (path === '/api/me/password' && method === 'POST') {
     // パスワードを変える。今のパスワードを確かめる（間違いはログインの失敗と同じに数える）。

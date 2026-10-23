@@ -78,6 +78,8 @@ export function PlacesView({ config, query }: { config: ClientConfig; query: URL
   const [filters, setFilters] = useState<Filters>(() => filtersFrom(query));
   // Google マップなどから地点を共有されて開いたとき（sw.js が共有された名前を q に入れる）。検索語を変えたら案内を消す
   const [sharedName] = useState(() => (query.get('shared') === '1' ? query.get('q') ?? '' : ''));
+  // 共有された Google マップの URL から名前を読み取れなかったとき（sw.js が shared=noname で開く）。何か検索したら消す
+  const [sharedNoName] = useState(() => query.get('shared') === 'noname');
   const [qInput, setQInput] = useState(filters.q);
   usePageTitle(filteredTitle('場所', filters.q, filters.from, filters.to));
   const [bbox, setBbox] = useState('');
@@ -178,6 +180,9 @@ export function PlacesView({ config, query }: { config: ClientConfig; query: URL
         </div>
         {sharedName && filters.q === sharedName && (
           <p class="muted note">共有された地点の名前で検索しています。見つからない場合は、名前の一部で検索し直してください。</p>
+        )}
+        {sharedNoName && !filters.q && (
+          <p class="muted note">共有された地点の名前を読み取れませんでした。場所の名前を入力して検索してください。</p>
         )}
 
         <p class="muted result-count">
