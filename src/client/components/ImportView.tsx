@@ -81,7 +81,8 @@ export function ImportView({ query, onImported }: { query: URLSearchParams; onIm
   const [result, setResult] = useState<ImportResult | null>(null);
   const [takeoutResult, setTakeoutResult] = useState<ZipImportResult | null>(null);
   const [userDataResult, setUserDataResult] = useState('');
-  const [error, setError] = useState(query.get('share') === 'failed' ? '共有されたファイルを受信できませんでした。下のボタンからファイルを選んでください。' : '');
+  const SHARE_FAILED = '共有されたファイルを受信できませんでした。下のボタンからファイルを選んでください。';
+  const [error, setError] = useState(query.get('share') === 'failed' ? SHARE_FAILED : '');
 
   const reload = () => {
     api.summary().then(setSummary).catch(() => {});
@@ -217,6 +218,13 @@ export function ImportView({ query, onImported }: { query: URLSearchParams; onIm
         )}
         {userDataResult && <p class="success">{userDataResult}</p>}
         {error && <p class="error">{error}</p>}
+        {/* 地点の共有を受け取れるようにした（2026-10-23）前にインストールした PWA は、共有の設定が古いままなので、入れ直しが要る
+            （chrome://webapks の更新では反映されなかった） */}
+        {error === SHARE_FAILED && (
+          <p class="muted note">
+            Google マップの地点などを共有してこの画面になる場合は、アプリの再インストールが必要です。gtexp をアンインストールしてから、Chrome でこのサイトを開き直してインストールしてください（記録や設定は消えません）。
+          </p>
+        )}
         <details class="help">
           <summary>タイムラインのエクスポート手順（Android）</summary>
           <ol>
