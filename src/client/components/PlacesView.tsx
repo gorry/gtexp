@@ -76,6 +76,8 @@ function placeUrl(placeId: string): string {
 
 export function PlacesView({ config, query }: { config: ClientConfig; query: URLSearchParams }) {
   const [filters, setFilters] = useState<Filters>(() => filtersFrom(query));
+  // Google マップなどから地点を共有されて開いたとき（sw.js が共有された名前を q に入れる）。検索語を変えたら案内を消す
+  const [sharedName] = useState(() => (query.get('shared') === '1' ? query.get('q') ?? '' : ''));
   const [qInput, setQInput] = useState(filters.q);
   usePageTitle(filteredTitle('場所', filters.q, filters.from, filters.to));
   const [bbox, setBbox] = useState('');
@@ -174,6 +176,9 @@ export function PlacesView({ config, query }: { config: ClientConfig; query: URL
             地図の表示範囲内のみ
           </label>
         </div>
+        {sharedName && filters.q === sharedName && (
+          <p class="muted note">共有された地点の名前で検索しています。見つからない場合は、名前の一部で検索し直してください。</p>
+        )}
 
         <p class="muted result-count">
           {loading && items.length === 0 ? '読み込んでいます…' : `${total.toLocaleString()} か所`}

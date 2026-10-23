@@ -317,6 +317,30 @@ function limitBytes(limit: number): Transform {
   });
 }
 
+/**
+ * 共有された地点の名前（sw.js の sharedPlaceName と同じ決め方）。題名があればそれを、なければ URL を除いた最初の行
+ */
+function sharedPlaceName(title: string, text: string): string {
+  const clean = (s: string) => s.replace(/https?:\/\/\S+/g, '').replace(/^[\s「『"']+|[\s」』"']+$/g, '').trim();
+  for (const line of [title, ...text.split(/\r?\n/)]) {
+    const name = clean(line);
+    if (name) return name.slice(0, 100);
+  }
+  return '';
+}
+
+/** 共有で送られてきたフォームから、地点の名前を取る（ファイルが付いていれば空。大きいものは読まない） */
+async function sharedPlaceNameFromForm(req: IncomingMessage): Promise<string> {
+  const form = await new Request('http://localhost/', {
+    method: 'POST',
+    headers: { 'content-type': String(req.headers['content-type'] ?? '') },
+    body: Readable.toWeb(req.pipe(limitBytes(1024 * 1024))) as ReadableStream,
+    duplex: 'half',
+  } as RequestInit).formData();
+  if (form.get('file') instanceof File) return '';
+  return sharedPlaceName(String(form.get('title') ?? ''), String(form.get('text') ?? ''));
+}
+
 /** 取り込みか住所の割り当てを処理中の利用者 */
 const importing = new Set<string>();
 
@@ -470,8 +494,10 @@ async function route(config: Config, shared: DatabaseSync, req: IncomingMessage,
 
   if (!path.startsWith('/api/')) {
     if (method === 'POST' && path === '/share-target') {
-      // 通常は Service Worker が受け取る。届いてしまったら取り込み画面へ案内する
-      res.writeHead(303, { Location: '/#/import?share=failed' });
+      // 通常は Service Worker が受け取る。届いてしまったとき（Service Worker がまだ動いていない）は、地点の共有なら
+      // その名前で場所の一覧を開き、ファイルは受け取れないので取り込み画面へ案内する
+      const name = await sharedPlaceNameFromForm(req).catch(() => '');
+      res.writeHead(303, { Location: name ? `/#/places?q=${encodeURIComponent(name)}&area=0&shared=1` : '/#/import?share=failed' });
       res.end();
       return;
     }
