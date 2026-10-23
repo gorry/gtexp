@@ -12,6 +12,7 @@ import type {
   PlaceNote,
   HealthResponse,
   PlacesExtentResponse,
+  SharedPlaceResponse,
   PlacesResponse,
   SearchResponse,
   TripDetailResponse,
@@ -103,6 +104,8 @@ export const api = {
   health: () => request<HealthResponse>('GET', '/api/health'),
   places: (query: URLSearchParams) => request<PlacesResponse>('GET', `/api/places?${query}`),
   placesExtent: () => request<PlacesExtentResponse>('GET', '/api/places/extent'),
+  /** 共有・貼り付けされた地点の文字（URL を含む）から、探す手がかりを取る */
+  sharedPlace: (text: string) => request<SharedPlaceResponse>('GET', `/api/places/shared?text=${encodeURIComponent(text)}`),
   place: (placeId: string) => request<PlaceDetailResponse>('GET', `/api/places/${encodeURIComponent(placeId)}`),
   search: (query: URLSearchParams) => request<SearchResponse>('GET', `/api/search?${query}`),
   trips: (query: URLSearchParams) => request<TripsResponse>('GET', `/api/trips?${query}`),

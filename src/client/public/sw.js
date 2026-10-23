@@ -25,12 +25,11 @@ self.addEventListener('fetch', (event) => {
         if (placeFile) text = `${text}\n${await file.text()}`;
         if (!(file instanceof File) || placeFile) {
           // 地点の共有：名前が取れれば、その名前で場所の一覧（地図の範囲で絞らない）を開く
-          let name = sharedPlaceName(title, text);
-          // Google マップの短縮 URL だけが届いたときは、サーバーに転送先から名前を取ってもらう
-          const link = findMapsShortLink(`${title}\n${text}\n${String(form.get('url') ?? '')}`);
-          if (!name && link) name = await resolveMapsShortLink(link);
+          const name = sharedPlaceName(title, text);
           if (name) return Response.redirect(`/#/places?q=${encodeURIComponent(name)}&area=0&shared=1`, 303);
-          if (link) return Response.redirect('/#/places?area=0&shared=noname', 303);
+          // 地点の URL だけが届いたとき（iOS や、Google マップの短縮 URL など）は、場所の画面に文字ごと渡して探してもらう
+          const all = [title, text, String(form.get('url') ?? '')].join('\n').trim();
+          if (hasMapsLink(all)) return Response.redirect(`/#/places?shared=link&text=${encodeURIComponent(all.slice(0, 2000))}`, 303);
           throw new Error('no file');
         }
         const cache = await caches.open(SHARE_CACHE);
@@ -59,21 +58,9 @@ function sharedPlaceName(title, text) {
   return '';
 }
 
-/** 共有のテキストに含まれる Google マップの短縮 URL（サーバーの mapslink.ts の findMapsShortLink と同じ書き方） */
-function findMapsShortLink(text) {
-  return /https:\/\/maps\.app\.goo\.gl\/[A-Za-z0-9_-]+(?:\?[^\s]*)?/.exec(text)?.[0] ?? '';
-}
-
-/** 短縮 URL の転送先から、地点の名前を取る（取れなければ空） */
-async function resolveMapsShortLink(link) {
-  try {
-    const res = await fetch(`/api/maps-link?url=${encodeURIComponent(link)}`, { credentials: 'same-origin' });
-    if (!res.ok) return '';
-    const { name } = await res.json();
-    return typeof name === 'string' ? name.slice(0, 100) : '';
-  } catch {
-    return '';
-  }
+/** 地点の URL（Google マップ・Apple のマップ）を含むか（サーバーの mapslink.ts の findMapsLink と同じ書き方） */
+function hasMapsLink(text) {
+  return /https:\/\/(?:maps\.app\.goo\.gl\/[A-Za-z0-9_-]+|maps\.apple\.com\/|(?:www\.)?google\.[a-z.]{2,6}\/maps|maps\.google\.[a-z.]{2,6}\/)/.test(text);
 }
 
 /** 共有された地点のテキストのファイルか：小さく（64KB 未満）、先頭が JSON（{・[）・gzip・zip のどれでもない */

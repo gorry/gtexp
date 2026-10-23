@@ -70,16 +70,30 @@ function pinColor(p: PlaceSummary, marks: Set<string> | null): string {
   return PIN_COLORS[p.semanticType] ?? PIN_DEFAULT;
 }
 
+/** 地点の URL（Google マップ・Apple のマップ）を含むか（サーバーの mapslink.ts の findMapsLink と同じ書き方） */
+function hasMapsLink(text: string): boolean {
+  return /https:\/\/(?:maps\.app\.goo\.gl\/[A-Za-z0-9_-]+|maps\.apple\.com\/|(?:www\.)?google\.[a-z.]{2,6}\/maps|maps\.google\.[a-z.]{2,6}\/)/.test(text);
+}
+
+/**
+ * 共有・貼り付けされた地点を探しているときの案内。name：その名前で検索している、near：その地点の近くを出している、
+ * none：手がかりが取れなかった、loading：読み取っている
+ */
+type SharedState = { kind: 'loading' } | { kind: 'name'; q: string } | { kind: 'near' } | { kind: 'none' } | null;
+
 function placeUrl(placeId: string): string {
   return `#/place/${encodeURIComponent(placeId)}`;
 }
 
 export function PlacesView({ config, query }: { config: ClientConfig; query: URLSearchParams }) {
   const [filters, setFilters] = useState<Filters>(() => filtersFrom(query));
-  // Google マップなどから地点を共有されて開いたとき（sw.js が共有された名前を q に入れる）。検索語を変えたら案内を消す
-  const [sharedName] = useState(() => (query.get('shared') === '1' ? query.get('q') ?? '' : ''));
-  // 共有された Google マップの URL から名前を読み取れなかったとき（sw.js が shared=noname で開く）。何か検索したら消す
-  const [sharedNoName] = useState(() => query.get('shared') === 'noname');
+  // Google マップなどから地点を共有されて開いたとき。sw.js が、名前が分かれば q に入れて（shared=1）、
+  // 地点の URL だけなら文字ごと（shared=link&text=…）渡す。検索語を変えたら案内を消す
+  const [shared, setShared] = useState<SharedState>(() =>
+    query.get('shared') === '1' ? { kind: 'name', q: query.get('q') ?? '' } : query.get('shared') === 'link' ? { kind: 'loading' } : null,
+  );
+  // 共有された地点の座標に地図を寄せる指示（seq を変えると同じ地点でももう一度寄せる）
+  const [point, setPoint] = useState<{ lat: number; lng: number; seq: number } | null>(null);
   const [qInput, setQInput] = useState(filters.q);
   usePageTitle(filteredTitle('場所', filters.q, filters.from, filters.to));
   const [bbox, setBbox] = useState('');
@@ -103,9 +117,47 @@ export function PlacesView({ config, query }: { config: ClientConfig; query: URL
 
   const set = (patch: Partial<Filters>) => setFilters((f) => ({ ...f, ...patch }));
 
-  // 検索語は打ち終わってから反映する
+  /**
+   * 共有・貼り付けされた地点を探す。記録にある場所の名前が含まれていればその名前で、なければ座標の近くを、
+   * それもなければ URL の名前で探す
+   */
+  const findShared = async (text: string) => {
+    setShared({ kind: 'loading' });
+    try {
+      const r = await api.sharedPlace(text);
+      const canMap = !!config.mapsApiKey && !mapFailed && r.lat !== null && r.lng !== null;
+      const q = r.name || (canMap ? '' : r.fallback);
+      if (q) {
+        setPoint(null);
+        setQInput(q);
+        set({ q, area: false });
+        setShared({ kind: 'name', q });
+      } else if (canMap) {
+        lastView = { center: { lat: r.lat!, lng: r.lng! }, zoom: 17 };
+        setPoint((p) => ({ lat: r.lat!, lng: r.lng!, seq: (p?.seq ?? 0) + 1 }));
+        setQInput('');
+        set({ q: '', area: true });
+        setShared({ kind: 'near' });
+      } else {
+        setQInput('');
+        set({ q: '' });
+        setShared({ kind: 'none' });
+      }
+    } catch (e) {
+      setShared(null);
+      setError((e as Error).message);
+    }
+  };
+
+  // 共有で地点の URL だけが届いたとき
   useEffect(() => {
-    const t = setTimeout(() => set({ q: qInput.trim() }), 300);
+    const text = query.get('text');
+    if (query.get('shared') === 'link' && text) findShared(text);
+  }, []);
+
+  // 検索語は打ち終わってから反映する。地点の URL を貼り付けたときは、その地点を探す
+  useEffect(() => {
+    const t = setTimeout(() => (hasMapsLink(qInput) ? findShared(qInput) : set({ q: qInput.trim() })), 300);
     return () => clearTimeout(t);
   }, [qInput]);
 
@@ -159,7 +211,7 @@ export function PlacesView({ config, query }: { config: ClientConfig; query: URL
     <div class="split-view">
       <aside class="side">
         <div class="filters">
-          <input type="search" value={qInput} onInput={(e) => setQInput(e.currentTarget.value)} placeholder="名前・メモ・住所、#タグで探す" />
+          <input type="search" value={qInput} onInput={(e) => setQInput(e.currentTarget.value)} placeholder="名前・メモ・住所、#タグ、地図の URL で探す" />
           <div class="filter-row">
             <select value={filters.kind} onChange={(e) => set({ kind: e.currentTarget.value as PlaceKind })} aria-label="種類">
               {Object.entries(KIND_LABELS).map(([v, l]) => (
@@ -178,11 +230,13 @@ export function PlacesView({ config, query }: { config: ClientConfig; query: URL
             地図の表示範囲内のみ
           </label>
         </div>
-        {sharedName && filters.q === sharedName && (
+        {shared?.kind === 'loading' && <p class="muted note">地点を読み取っています…</p>}
+        {shared?.kind === 'name' && shared.q && filters.q === shared.q && (
           <p class="muted note">共有された地点の名前で検索しています。見つからない場合は、名前の一部で検索し直してください。</p>
         )}
-        {sharedNoName && !filters.q && (
-          <p class="muted note">共有された地点の名前を読み取れませんでした。場所の名前を入力して検索してください。</p>
+        {shared?.kind === 'near' && !filters.q && <p class="muted note">共有された地点の近くを表示しています。</p>}
+        {shared?.kind === 'none' && !filters.q && (
+          <p class="muted note">地点の名前や位置を読み取れませんでした。場所の名前を入力して検索してください。</p>
         )}
 
         <p class="muted result-count">
@@ -229,6 +283,7 @@ export function PlacesView({ config, query }: { config: ClientConfig; query: URL
           marks={bulk ? bulkSelected : null}
           focus={bulk ? focus : null}
           selected={selected}
+          point={point}
           // まとめてタグ付けの間は、地図を動かしても「見えている範囲」の条件を変えない（拡大した途端に一覧が絞られないように）
           area={area && !bulk}
           onSelect={(id) => {
@@ -265,7 +320,7 @@ function PlaceItem({ p, rank, selected, onSelect }: { p: PlaceSummary; rank: num
   );
 }
 
-function PlacesMap({ config, items, marks, focus, selected, area, onSelect, onBounds, onFailed }: {
+function PlacesMap({ config, items, marks, focus, selected, point, area, onSelect, onBounds, onFailed }: {
   config: ClientConfig;
   items: PlaceSummary[];
   /** まとめてタグ付けのとき：選んでいる場所（青）と、外した場所（灰色）でピンの色を変える */
@@ -273,6 +328,8 @@ function PlacesMap({ config, items, marks, focus, selected, area, onSelect, onBo
   /** この場所に地図を寄せて拡大する */
   focus: { placeId: string; seq: number } | null;
   selected: string | null;
+  /** 共有された地点：ここに地図を寄せて拡大し、印を出す */
+  point: { lat: number; lng: number; seq: number } | null;
   area: boolean;
   onSelect: (placeId: string) => void;
   onBounds: (bbox: string) => void;
@@ -390,6 +447,25 @@ function PlacesMap({ config, items, marks, focus, selected, area, onSelect, onBo
       if (pin) pin.background = pinColor(p, marks);
     }
   }, [marks]);
+
+  // 共有された地点に寄せて拡大し、印を出す。最初の位置（現在地など）が決まってから寄せる（あとから上書きされないように）
+  const pointMarker = useRef<google.maps.marker.AdvancedMarkerElement | null>(null);
+  useEffect(() => {
+    if (pointMarker.current) pointMarker.current.map = null;
+    pointMarker.current = null;
+    if (!map || !point || !placed) return;
+    const at = { lat: point.lat, lng: point.lng };
+    map.setCenter(at);
+    map.setZoom(17);
+    lastView = { center: at, zoom: 17 };
+    pointMarker.current = new google.maps.marker.AdvancedMarkerElement({
+      map,
+      position: at,
+      content: new google.maps.marker.PinElement({ background: '#FFE01F', borderColor: '#0000004d', glyphColor: '#1a4bb3' }),
+      title: '共有された地点',
+      zIndex: MAX_PINS + 1,
+    });
+  }, [map, point?.seq, placed]);
 
   // 指定した場所に寄せて拡大し、吹き出しを出す（ピンを出していない場所でも寄せる）
   useEffect(() => {

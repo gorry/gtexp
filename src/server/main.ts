@@ -10,7 +10,7 @@ import { loadConfig, describeConfig, type Config } from './config';
 import { clearMfaPendingCookie, clearSessionCookie, hashPassword, isHttps, issueMfaPendingCookie, issueSessionCookie, loggedInUser, mfaPendingUser, verifyPassword } from './auth';
 import { checkMfaCode, disableMfa, finishMfaSetup, mfaEnabled, otpauthUri, recoveryLeft, renewRecoveryCodes, startMfaSetup } from './mfa';
 import { addUser, checkUserName, deleteUser, getUser, listUsers, rotateSessionKey, setPassword } from './users';
-import { recordImport, addBookmark, deleteBookmark, listBookmarks, renameBookmark, reorderBookmarks, bulkTags, normalizeTag, getCalendar, getDay, getPlace, getSummary, getTrip, listImports, listPlaces, placesExtent, listTrips, openSharedDb, openUserDb, savePlaceNote, userDir, search, type PlaceQuery, type SearchQuery } from './db';
+import { containedPlaceName, recordImport, addBookmark, deleteBookmark, listBookmarks, renameBookmark, reorderBookmarks, bulkTags, normalizeTag, getCalendar, getDay, getPlace, getSummary, getTrip, listImports, listPlaces, placesExtent, listTrips, openSharedDb, openUserDb, savePlaceNote, userDir, search, type PlaceQuery, type SearchQuery } from './db';
 import { importTimeline, isTimelineExport } from './importer';
 import { assignAll, assignForImport, importAreas, type AssignOptions } from './areas';
 import { importTakeoutZips } from './takeout';
@@ -21,10 +21,10 @@ import { importOsmPois } from './osmpoi';
 import { buildPoiKeys, listEntries, listNames } from './lists';
 import { deleteSwarm, deleteTakeout, deleteTimeline } from './purge';
 import { deleteUserData, exportUserData, importUserData } from './userdata';
-import { findMapsShortLink, resolveMapsShortLink } from './mapslink';
+import { findMapsLink, resolveMapsLink } from './mapslink';
 import { ICON_MAX_BYTES, deleteIcon, iconType, iconVersion, readIcon, saveIcon } from './usericon';
 import { CONTENT_TYPES, EXPORT_FORMATS, render, type ExportData, type ExportFormat } from './exporter';
-import type { ClientConfig, PlaceKind, PlaceNote, PlaceSort, SearchGroup, SearchTarget, ZipImportResult } from '../shared/types';
+import type { ClientConfig, PlaceKind, PlaceNote, PlaceSort, SearchGroup, SearchTarget, SharedPlaceResponse, ZipImportResult } from '../shared/types';
 import { PROFILE } from '../shared/profile.gen';
 import { BUILD } from '../shared/build.gen';
 import { builtAt, runCheck, type Health } from './check';
@@ -352,7 +352,7 @@ async function sharedPlaceFromForm(req: IncomingMessage): Promise<{ name: string
   }
   const title = String(form.get('title') ?? '');
   const url = String(form.get('url') ?? '');
-  return { name: sharedPlaceName(title, text), link: findMapsShortLink(`${title}\n${text}\n${url}`) };
+  return { name: sharedPlaceName(title, text), link: findMapsLink(`${title}\n${text}\n${url}`) ? `${title}\n${text}\n${url}`.trim() : '' };
 }
 
 /** 取り込みか住所の割り当てを処理中の利用者 */
@@ -500,6 +500,9 @@ const SECURITY_HEADERS: Record<string, string> = {
  */
 const CSRF_HEADER = 'x-gtexp';
 
+/** 共有・貼り付けされた地点の文字の長さの上限 */
+const SHARED_TEXT_MAX = 2000;
+
 async function route(config: Config, shared: DatabaseSync, req: IncomingMessage, res: ServerResponse): Promise<void> {
   const url = new URL(req.url ?? '/', 'http://localhost');
   const path = url.pathname;
@@ -510,17 +513,13 @@ async function route(config: Config, shared: DatabaseSync, req: IncomingMessage,
     if (method === 'POST' && path === '/share-target') {
       // 通常は Service Worker が受け取る。届いてしまったとき（Service Worker がまだ動いていない）は、地点の共有なら
       // その名前で場所の一覧を開き、ファイルは受け取れないので取り込み画面へ案内する。
-      // Google マップの短縮 URL だけのときは、ログインしていれば転送先から名前を取る（sw.js と同じ）
+      // 地点の URL だけのときは、場所の画面に文字ごと渡して探してもらう（sw.js と同じ）
       const place = await sharedPlaceFromForm(req).catch(() => ({ name: '', link: '' }));
-      let name = place.name;
-      if (!name && place.link && loggedInUser(req, config.sessionSecret, (n) => getUser(shared, n)?.sessionKey ?? null)) {
-        name = await resolveMapsShortLink(place.link);
-      }
       res.writeHead(303, {
-        Location: name
-          ? `/#/places?q=${encodeURIComponent(name)}&area=0&shared=1`
+        Location: place.name
+          ? `/#/places?q=${encodeURIComponent(place.name)}&area=0&shared=1`
           : place.link
-            ? '/#/places?area=0&shared=noname'
+            ? `/#/places?shared=link&text=${encodeURIComponent(place.link.slice(0, SHARED_TEXT_MAX))}`
             : '/#/import?share=failed',
       });
       res.end();
@@ -623,12 +622,6 @@ async function route(config: Config, shared: DatabaseSync, req: IncomingMessage,
       sendJson(res, 200, { icon: null });
       return;
     }
-  }
-  if (path === '/api/maps-link' && method === 'GET') {
-    // 共有された Google マップの短縮 URL から、地点の名前を取る（sw.js が使う）。問い合わせるのは短縮 URL とその転送先だけ
-    const link = findMapsShortLink(url.searchParams.get('url') ?? '');
-    sendJson(res, 200, { name: link ? await resolveMapsShortLink(link) : '' });
-    return;
   }
   if (path === '/api/me/password' && method === 'POST') {
     // パスワードを変える。今のパスワードを確かめる（間違いはログインの失敗と同じに数える）。
@@ -802,6 +795,23 @@ async function route(config: Config, shared: DatabaseSync, req: IncomingMessage,
   }
   if (path === '/api/places' && method === 'GET') {
     sendJson(res, 200, listPlaces(db, parsePlaceQuery(url.searchParams)));
+    return;
+  }
+  if (path === '/api/places/shared' && method === 'GET') {
+    // 共有・貼り付けされた地点の文字（URL を含む）から、記録にある場所を探す手がかりを返す（mapslink.ts）。
+    // 名前：記録にある場所の名前が、URL から取った文字か共有の文字に含まれていれば、その名前。画面は、なければ座標、それもなければ URL の名前で探す
+    const text = (url.searchParams.get('text') ?? '').slice(0, SHARED_TEXT_MAX);
+    const link = findMapsLink(text);
+    const info = link ? await resolveMapsLink(link) : { name: '', text: '', lat: null, lng: null };
+    const rest = text.replace(/https?:\/\/\S+/g, ' ');
+    const body: SharedPlaceResponse = {
+      // 住所に建物の名前（商業施設など）が入っていることがあるので、先に地点の名前と共有の文字だけで探す
+      name: containedPlaceName(db, `${info.name}\n${rest}`) || containedPlaceName(db, info.text),
+      fallback: info.name || sharedPlaceName('', rest),
+      lat: info.lat,
+      lng: info.lng,
+    };
+    sendJson(res, 200, body);
     return;
   }
   if (path === '/api/places/extent' && method === 'GET') {

@@ -236,6 +236,17 @@ export interface PlacesExtentResponse {
   bounds: [number, number, number, number] | null;
 }
 
+/** 共有・貼り付けされた地点（GET /api/places/shared） */
+export interface SharedPlaceResponse {
+  /** 記録にある場所の名前で、共有された文字に含まれていたもの（なければ空） */
+  name: string;
+  /** 共有された地点の名前（記録には見つからなかったときに、そのまま検索する。なければ空） */
+  fallback: string;
+  /** 共有された地点の座標（分かれば） */
+  lat: number | null;
+  lng: number | null;
+}
+
 export interface PlacesResponse {
   total: number;
   items: PlaceSummary[];

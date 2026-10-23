@@ -6,6 +6,7 @@ import { osmAddrStatus } from './osm';
 import { osmPoiStatus } from './osmpoi';
 import { takeoutStatus } from './takeout';
 import { swarmStatus } from './swarm';
+import { nameKey } from './mapslink';
 import { ADDRESS_COLUMNS, NAME_COLUMNS, bestAddressJoin, bestNameJoin, labelLikeSql, labelOrderSql, sourceName } from './labels';
 import type {
   Activity,
@@ -619,6 +620,36 @@ export function placesExtent(db: DatabaseSync): PlacesExtentResponse {
   const [s, n] = range('lat');
   const [w, e] = range('lng');
   return { bounds: [s, w, n, e] };
+}
+
+/** 文字に含まれているとみなす、場所の名前の最短の長さ（短い名前が住所の一部に当たってしまわないように） */
+const CONTAINED_NAME_MIN = 3;
+
+/**
+ * 共有された地点の文字（Google マップの「〒郵便番号 住所 店名」など）に、名前が含まれている場所を探し、いちばん長く一致した名前を返す。
+ * 店名だけを切り出すのは難しいので、向きを逆にして、記録にある場所の名前（自分で付けた名前と、取得した地点名）が含まれるかで探す。
+ * 全角・半角や空白の違いは無視する。見つからなければ空
+ */
+export function containedPlaceName(db: DatabaseSync, text: string): string {
+  const target = nameKey(text);
+  if (!target) return '';
+  const rows = db
+    .prepare(
+      `SELECT name FROM place_notes WHERE name <> ''
+       UNION SELECT text FROM place_labels WHERE kind = 'name' AND text <> ''
+       UNION SELECT short_text FROM place_labels WHERE kind = 'name' AND short_text <> ''`,
+    )
+    .all() as { name: string }[];
+  let best = '';
+  let bestLen = 0;
+  for (const { name } of rows) {
+    const key = nameKey(name);
+    if (key.length >= CONTAINED_NAME_MIN && key.length > bestLen && target.includes(key)) {
+      best = name;
+      bestLen = key.length;
+    }
+  }
+  return best;
 }
 
 /** 場所ごとに訪問を集計する。期間・範囲で絞ると、その中での回数になる */
