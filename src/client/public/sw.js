@@ -17,9 +17,15 @@ self.addEventListener('fetch', (event) => {
       try {
         const form = await event.request.formData();
         const file = form.get('file');
-        if (!(file instanceof File)) {
+        const title = String(form.get('title') ?? '');
+        let text = String(form.get('text') ?? '');
+        // 地点の共有がテキストのファイルとして届くことがある（受け取るファイルの種類にテキストを入れているため）。
+        // エクスポートファイル（JSON・gzip・zip）でない小さなファイルは、中身を地点の共有のテキストとして読む
+        const placeFile = file instanceof File && (await isPlaceText(file));
+        if (placeFile) text = `${text}\n${await file.text()}`;
+        if (!(file instanceof File) || placeFile) {
           // 地点の共有：名前が取れれば、その名前で場所の一覧（地図の範囲で絞らない）を開く
-          const name = sharedPlaceName(String(form.get('title') ?? ''), String(form.get('text') ?? ''));
+          const name = sharedPlaceName(title, text);
           if (!name) throw new Error('no file');
           return Response.redirect(`/#/places?q=${encodeURIComponent(name)}&area=0&shared=1`, 303);
         }
@@ -47,4 +53,14 @@ function sharedPlaceName(title, text) {
     if (name) return name.slice(0, 100);
   }
   return '';
+}
+
+/** 共有された地点のテキストのファイルか：小さく（64KB 未満）、先頭が JSON（{・[）・gzip・zip のどれでもない */
+async function isPlaceText(file) {
+  if (file.size === 0 || file.size >= 64 * 1024) return false;
+  const head = new Uint8Array(await file.slice(0, 4).arrayBuffer());
+  if (head[0] === 0x1f && head[1] === 0x8b) return false; // gzip
+  if (head[0] === 0x50 && head[1] === 0x4b) return false; // zip（PK）
+  const start = (await file.slice(0, 64).text()).replace(/^\uFEFF/, '').trimStart();
+  return !(start.startsWith('{') || start.startsWith('['));
 }

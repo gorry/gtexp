@@ -329,7 +329,10 @@ function sharedPlaceName(title: string, text: string): string {
   return '';
 }
 
-/** 共有で送られてきたフォームから、地点の名前を取る（ファイルが付いていれば空。大きいものは読まない） */
+/**
+ * 共有で送られてきたフォームから、地点の名前を取る（大きいものは読まない）。エクスポートファイル（JSON・gzip・zip）が
+ * 付いていれば空（受け取れないので取り込みの画面へ）。地点の共有がテキストのファイルとして届いたときは、その中身も読む（sw.js と同じ）
+ */
 async function sharedPlaceNameFromForm(req: IncomingMessage): Promise<string> {
   const form = await new Request('http://localhost/', {
     method: 'POST',
@@ -337,8 +340,16 @@ async function sharedPlaceNameFromForm(req: IncomingMessage): Promise<string> {
     body: Readable.toWeb(req.pipe(limitBytes(1024 * 1024))) as ReadableStream,
     duplex: 'half',
   } as RequestInit).formData();
-  if (form.get('file') instanceof File) return '';
-  return sharedPlaceName(String(form.get('title') ?? ''), String(form.get('text') ?? ''));
+  let text = String(form.get('text') ?? '');
+  const file = form.get('file');
+  if (file instanceof File) {
+    const head = Buffer.from(await file.slice(0, 64).arrayBuffer());
+    const start = head.toString('utf8').replace(/^﻿/, '').trimStart();
+    const isExport = (head[0] === 0x1f && head[1] === 0x8b) || (head[0] === 0x50 && head[1] === 0x4b) || start.startsWith('{') || start.startsWith('[');
+    if (isExport || file.size === 0 || file.size >= 64 * 1024) return '';
+    text = `${text}\n${await file.text()}`;
+  }
+  return sharedPlaceName(String(form.get('title') ?? ''), text);
 }
 
 /** 取り込みか住所の割り当てを処理中の利用者 */
