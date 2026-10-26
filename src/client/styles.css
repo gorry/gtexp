@@ -574,8 +574,9 @@ textarea {
   .calendar-day.lv4 { color: #0b1a33; }
 }
 
+/* 選んでいる日：外側に文字色の輪、その内側に背景色の輪（どの濃さの日でも見えるように。マス目の間は狭いので内側に描く） */
 .calendar-day.selected {
-  border-color: var(--fg);
+  box-shadow: inset 0 0 0 3px var(--fg), inset 0 0 0 5px var(--bg);
   font-weight: 700;
 }
 
