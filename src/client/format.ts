@@ -52,6 +52,23 @@ export function hhmm(local: string): string {
   return local.slice(11, 16);
 }
 
+/** 元データの時刻文字列（2025-01-12T23:10:00.000+09:00）の時差（分） */
+export function offsetOf(local: string): number {
+  const m = /([+-])(\d{2}):(\d{2})$/.exec(local);
+  return m ? (m[1] === '-' ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3])) : 0;
+}
+
+/** 時差の表記（UTC+9、UTC-7、UTC+5:30） */
+export function utcLabel(min: number): string {
+  const a = Math.abs(min);
+  return `UTC${min < 0 ? '-' : '+'}${Math.floor(a / 60)}${a % 60 ? `:${String(a % 60).padStart(2, '0')}` : ''}`;
+}
+
+/** 設定の時差の呼び方（日本の時差なら「日本時間」） */
+export function homeClockName(tzOffsetMinutes: number): string {
+  return tzOffsetMinutes === 540 ? '日本時間' : utcLabel(tzOffsetMinutes);
+}
+
 /** 選んだ日と違う日なら日付も付ける */
 export function timeOnDay(local: string, date: string): string {
   const d = local.slice(0, 10);

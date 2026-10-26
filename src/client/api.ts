@@ -3,6 +3,7 @@ import type {
   Bookmark,
   CalendarResponse,
   ClientConfig,
+  DayClock,
   DayResponse,
   ImportRecord,
   ListEntriesResponse,
@@ -98,7 +99,7 @@ export const api = {
   config: () => request<ClientConfig>('GET', '/api/config'),
   summary: () => request<SummaryResponse>('GET', '/api/summary'),
   imports: () => request<ImportRecord[]>('GET', '/api/imports'),
-  day: (date: string) => request<DayResponse>('GET', `/api/day?date=${date}`),
+  day: (date: string, clock: DayClock = 'local') => request<DayResponse>('GET', `/api/day?date=${date}${clock === 'home' ? '&clock=home' : ''}`),
   calendar: (year: number) => request<CalendarResponse>('GET', `/api/calendar?year=${year}`),
   /** 条件は URLSearchParams の形で渡す（q, kind, from, to, bbox, sort, limit, offset） */
   health: () => request<HealthResponse>('GET', '/api/health'),

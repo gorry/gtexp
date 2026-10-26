@@ -753,7 +753,7 @@ async function route(config: Config, shared: DatabaseSync, req: IncomingMessage,
   if (path === '/api/day' && method === 'GET') {
     const date = url.searchParams.get('date') ?? '';
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new HttpError(400, '日付の形式が正しくありません（YYYY-MM-DD）。');
-    sendJson(res, 200, getDay(db, date, config.tzOffsetMinutes));
+    sendJson(res, 200, getDay(db, date, config.tzOffsetMinutes, url.searchParams.get('clock') === 'home' ? 'home' : 'local'));
     return;
   }
   if (path === '/api/calendar' && method === 'GET') {

@@ -701,6 +701,23 @@ textarea {
 }
 
 /* 記録なし（滞在にも移動にも記録されていない時間） */
+/* 日付画面：現地時刻・日本時間の表示と切り替え */
+.day-clock {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin: 0 0 6px;
+  font-size: 0.9em;
+}
+/* 日付画面：時差が変わったところの区切り */
+.timeline .zone-change {
+  list-style: none;
+  margin: 6px 0;
+  padding: 2px 0;
+  border-top: 1px dashed var(--border);
+  font-size: 0.85em;
+}
 .activity.gap {
   color: var(--muted);
   border-left-style: dotted;

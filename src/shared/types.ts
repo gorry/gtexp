@@ -124,8 +124,15 @@ export interface Trip {
 /** [時刻(ms), 緯度, 経度] */
 export type PathPoint = [number, number, number];
 
+/** 日付画面の1日の区切り方。local：その時刻にいた所の時刻（現地時刻）で、home：設定の時差（日本時間）で */
+export type DayClock = 'local' | 'home';
+
 export interface DayResponse {
   date: string;
+  clock: DayClock;
+  /** この日として出している範囲（UTC ミリ秒）。現地時刻で区切ると、時差が変わった日は 24 時間にならない */
+  fromMs: number;
+  toMs: number;
   visits: Visit[];
   activities: Activity[];
   path: PathPoint[];
@@ -326,7 +333,7 @@ export interface MoveEvent {
 
 /** 記録なし：滞在にも移動にも入っていない時間（短い隙間と、最初の記録より前・最後の記録より後は含めない） */
 export interface RecordGap {
-  /** 現地時刻（直前の記録の時差）。2025-01-12T23:10:00.000+09:00 */
+  /** 現地時刻（直前の記録が終わったときの時差）。2025-01-12T23:10:00.000+09:00 */
   start: string;
   end: string;
   startMs: number;

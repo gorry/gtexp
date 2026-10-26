@@ -10,6 +10,7 @@ import { nameKey } from './mapslink';
 import { ADDRESS_COLUMNS, NAME_COLUMNS, bestAddressJoin, bestNameJoin, labelLikeSql, labelOrderSql, sourceName } from './labels';
 import type {
   Activity,
+  DayClock,
   Bookmark,
   CalendarResponse,
   DayResponse,
@@ -446,8 +447,70 @@ export function dayRange(date: string, tzOffsetMinutes: number): [number, number
   return [start, start + 86400_000];
 }
 
-export function getDay(db: DatabaseSync, date: string, tzOffsetMinutes: number): DayResponse {
-  const [from, to] = dayRange(date, tzOffsetMinutes);
+/**
+ * YYYY-MM-DD の1日を、その時刻にいた所の時刻（現地時刻）で 0:00〜翌日 0:00 として、UTC ミリ秒で返す。
+ * - 記録（滞在・移動）の間は、始まったときの時差で数える（移動中は出発地の時差）。ただし、記録が始まった日（現地）から
+ *   終わった日（現地）までの日にだけ入れる（時差の変わる移動が、出発地の時刻で 0:00 を過ぎても、着いた日より後の日にはしない）
+ * - 記録のない間は、直前の記録が終わったときの時差で数える
+ * 時差が変わった日は 24 時間より長く（短く）なる。範囲は、最初にその日付になった時刻から、最後にその日付だった時刻まで。
+ * 前後に記録がなければ、設定の時差（tzOffsetMinutes）で区切る
+ */
+export function localDayRange(db: DatabaseSync, date: string, tzOffsetMinutes: number): [number, number] {
+  const d0 = Date.parse(`${date}T00:00:00Z`);
+  const d1 = d0 + DAY_MS;
+  // 時差は ±14 時間までなので、前後 3 日の記録を見れば足りる
+  const lo = d0 - 3 * DAY_MS;
+  const hi = d1 + 3 * DAY_MS;
+  type R = { s: number; e: number; sl: string; el: string };
+  const rows = db
+    .prepare(
+      `SELECT start_ms AS s, end_ms AS e, start_local AS sl, end_local AS el FROM visits WHERE end_ms > ? AND start_ms < ?
+       UNION ALL SELECT start_ms, end_ms, start_local, end_local FROM activities WHERE end_ms > ? AND start_ms < ?
+       ORDER BY s`,
+    )
+    .all(lo, hi, lo, hi) as R[];
+  const prev = (['visits', 'activities'] as const)
+    .map((t) => db.prepare(`SELECT end_ms AS e, end_local AS el FROM ${t} WHERE end_ms <= ? ORDER BY end_ms DESC LIMIT 1`).get(lo) as R | undefined)
+    .filter((r): r is R => !!r)
+    .sort((x, y) => y.e - x.e)[0];
+  if (!rows.length && !prev) return dayRange(date, tzOffsetMinutes);
+
+  let from = Infinity;
+  let to = -Infinity;
+  /** [a, b) を時差 o で数えたとき、現地時刻でこの日になる部分を範囲に加える。last はこの区間が入る最後の日（それより後の日の分はその日に入れる） */
+  const add = (a: number, b: number, o: number, first = '', last = '') => {
+    if ((first && date < first) || (last && date > last)) return;
+    const x = Math.max(a, d0 - o);
+    const y = date === last ? b : Math.min(b, d1 - o);
+    if (x < y) {
+      from = Math.min(from, x);
+      to = Math.max(to, y);
+    }
+  };
+  // 記録のない間は、直前の記録が終わったときの時差で
+  let cursor = lo;
+  let cursorOff = prev ? offsetMs(prev.el) : offsetMs(rows[0].sl);
+  for (const r of rows) {
+    if (r.s > cursor) add(cursor, r.s, cursorOff);
+    add(Math.max(r.s, lo), Math.min(r.e, hi), offsetMs(r.sl), r.sl.slice(0, 10), r.el.slice(0, 10));
+    if (r.e > cursor) {
+      cursor = r.e;
+      cursorOff = offsetMs(r.el);
+    }
+  }
+  if (cursor < hi) add(cursor, hi, cursorOff);
+  return from < to ? [from, to] : dayRange(date, tzOffsetMinutes);
+}
+
+/**
+ * 日付画面の1日の記録。clock が local なら現地時刻で区切り（localDayRange）、時刻も現地時刻のまま返す。
+ * home なら設定の時差で 0:00〜24:00 に区切り、時刻も設定の時差に直して返す
+ */
+export function getDay(db: DatabaseSync, date: string, tzOffsetMinutes: number, clock: DayClock = 'local'): DayResponse {
+  const [from, to] = clock === 'home' ? dayRange(date, tzOffsetMinutes) : localDayRange(db, date, tzOffsetMinutes);
+  const home = tzOffsetMinutes * 60_000;
+  const inHome = <T extends { start: string; end: string; startMs: number; endMs: number }>(r: T): T =>
+    clock === 'home' ? { ...r, start: localIso(r.startMs, home), end: localIso(r.endMs, home) } : r;
   // その日に少しでもかかる記録を返す（日をまたぐ滞在も含める）
   const visits = db
     .prepare(
@@ -463,11 +526,13 @@ export function getDay(db: DatabaseSync, date: string, tzOffsetMinutes: number):
        ORDER BY v.start_ms, v.hierarchy_level`,
     )
     .all(to, from)
-    .map(toVisit);
+    .map(toVisit)
+    .map(inHome);
   const activities = db
     .prepare('SELECT * FROM activities WHERE start_ms < ? AND end_ms > ? ORDER BY start_ms')
     .all(to, from)
-    .map(toActivity);
+    .map(toActivity)
+    .map(inHome);
   const path = db
     .prepare('SELECT t_ms, lat, lng FROM path_points WHERE t_ms >= ? AND t_ms < ? ORDER BY t_ms')
     .all(from, to)
@@ -476,8 +541,8 @@ export function getDay(db: DatabaseSync, date: string, tzOffsetMinutes: number):
     .prepare('SELECT * FROM trips WHERE start_ms < ? AND end_ms > ? ORDER BY start_ms')
     .all(to, from)
     .map(toTrip);
-  const gaps = gapsIn(db, from, to).map(toGap);
-  return { date, visits, activities, path, trips, gaps };
+  const gaps = gapsIn(db, from, to).map(toGap).map(inHome);
+  return { date, clock, fromMs: from, toMs: to, visits, activities, path, trips, gaps };
 }
 
 export function getCalendar(db: DatabaseSync, year: number): CalendarResponse {
@@ -1084,7 +1149,7 @@ const GAP_MIN_MS = 10 * 60_000;
 interface GapSpan {
   s: number;
   e: number;
-  /** 直前の記録の時差 */
+  /** 直前の記録が終わったときの時差 */
   off: number;
 }
 
@@ -1093,19 +1158,19 @@ interface GapSpan {
  * 切らずにそのまま返す。最初の記録より前と、最後の記録より後は記録なしとしない（取り込む前・まだ取り込んでいない時間なので）
  */
 export function gapsIn(db: DatabaseSync, lo: number, hi: number): GapSpan[] {
-  type R = { s: number; e: number; sl: string };
+  type R = { s: number; e: number; el: string };
   const rows = db
     .prepare(
-      `SELECT start_ms AS s, end_ms AS e, start_local AS sl FROM visits WHERE end_ms > ? AND start_ms < ?
-       UNION ALL SELECT start_ms, end_ms, start_local FROM activities WHERE end_ms > ? AND start_ms < ?
+      `SELECT start_ms AS s, end_ms AS e, end_local AS el FROM visits WHERE end_ms > ? AND start_ms < ?
+       UNION ALL SELECT start_ms, end_ms, end_local FROM activities WHERE end_ms > ? AND start_ms < ?
        ORDER BY s`,
     )
     .all(lo, hi, lo, hi) as R[];
   // 範囲の前の最後の記録と、後の最初の記録（範囲をまたぐ空白の端を決める）
   const pick = (sql: string, v: number[]) =>
     (['visits', 'activities'] as const).map((tb) => db.prepare(sql.replace('{t}', tb)).get(...v) as R | undefined).filter((r): r is R => !!r);
-  const before = pick('SELECT start_ms AS s, end_ms AS e, start_local AS sl FROM {t} WHERE start_ms < ? AND end_ms <= ? ORDER BY start_ms DESC LIMIT 1', [lo, lo]).sort((a, b) => b.e - a.e)[0];
-  const after = pick('SELECT start_ms AS s, end_ms AS e, start_local AS sl FROM {t} WHERE start_ms >= ? ORDER BY start_ms LIMIT 1', [hi]).sort((a, b) => a.s - b.s)[0];
+  const before = pick('SELECT start_ms AS s, end_ms AS e, end_local AS el FROM {t} WHERE start_ms < ? AND end_ms <= ? ORDER BY start_ms DESC LIMIT 1', [lo, lo]).sort((a, b) => b.e - a.e)[0];
+  const after = pick('SELECT start_ms AS s, end_ms AS e, end_local AS el FROM {t} WHERE start_ms >= ? ORDER BY start_ms LIMIT 1', [hi]).sort((a, b) => a.s - b.s)[0];
   const all = [...(before ? [before] : []), ...rows, ...(after ? [after] : [])];
   const gaps: GapSpan[] = [];
   let cursor: number | null = null;
@@ -1114,7 +1179,7 @@ export function gapsIn(db: DatabaseSync, lo: number, hi: number): GapSpan[] {
     if (cursor != null && r.s - cursor >= GAP_MIN_MS) gaps.push({ s: cursor, e: r.s, off });
     if (cursor == null || r.e > cursor) {
       cursor = r.e;
-      off = offsetMs(r.sl);
+      off = offsetMs(r.el);
     }
   }
   return gaps.filter((g) => g.e > lo && g.s < hi);

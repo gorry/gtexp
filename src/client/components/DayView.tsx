@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import type { Activity, ClientConfig, DayResponse, RecordGap, Visit } from '../../shared/types';
+import type { Activity, ClientConfig, DayClock, DayResponse, RecordGap, Visit } from '../../shared/types';
 import { api } from '../api';
 import { usePageTitle } from '../bookmarks';
-import { activityLabel, addDays, visitNumbers, dateLabel, duration, googleEarthUrl, googleMapsUrl, km, semanticLabel, timeOnDay, todayIn } from '../format';
+import { activityLabel, addDays, visitNumbers, dateLabel, duration, googleEarthUrl, googleMapsUrl, homeClockName, km, offsetOf, semanticLabel, timeOnDay, todayIn, utcLabel } from '../format';
 import { Calendar } from './Calendar';
 import { MapView, areaHint, visitName } from './MapView';
 import { NoteForm, TagList, EstimatedChip } from './NoteForm';
@@ -13,13 +13,43 @@ interface Props {
   onDate: (date: string) => void;
 }
 
-type Item = { kind: 'visit'; v: Visit; no: number } | { kind: 'activity'; a: Activity } | { kind: 'gap'; g: RecordGap };
+type Item =
+  | { kind: 'visit'; v: Visit; no: number }
+  | { kind: 'activity'; a: Activity }
+  | { kind: 'gap'; g: RecordGap }
+  | { kind: 'zone'; offset: number; at: number };
+
+/** 1日の区切り方（現地時刻か、日本時間か）を覚えておく場所 */
+const CLOCK_KEY = 'gtexp.dayClock';
+
+function loadClock(): DayClock {
+  try {
+    return localStorage.getItem(CLOCK_KEY) === 'home' ? 'home' : 'local';
+  } catch {
+    return 'local';
+  }
+}
+
+/** 記録の時刻文字列（始まり） */
+function startOf(it: Item): string {
+  return it.kind === 'visit' ? it.v.start : it.kind === 'activity' ? it.a.start : it.kind === 'gap' ? it.g.start : '';
+}
 
 export function DayView({ date, config, onDate }: Props) {
   usePageTitle(dateLabel(date));
   const [day, setDay] = useState<DayResponse | null>(null);
   const [error, setError] = useState('');
   const [selected, setSelected] = useState<number | null>(null);
+  // 現地時刻（その時刻にいた所の時刻）で区切るか、日本時間（設定の時差）で区切るか
+  const [clock, setClock] = useState<DayClock>(loadClock);
+  const changeClock = (c: DayClock) => {
+    setClock(c);
+    try {
+      localStorage.setItem(CLOCK_KEY, c);
+    } catch {
+      // 覚えられなくても、表示は切り替える
+    }
+  };
   // スマホ幅では暦を畳んでおく（地図とリストを優先する）
   const [showCal, setShowCal] = useState(() => matchMedia('(min-width: 801px)').matches);
   const sideRef = useRef<HTMLElement>(null);
@@ -31,13 +61,13 @@ export function DayView({ date, config, onDate }: Props) {
     setError('');
     setSelected(null);
     api
-      .day(date)
+      .day(date, clock)
       .then((d) => alive && setDay(d))
       .catch((e) => alive && setError(e.message));
     return () => {
       alive = false;
     };
-  }, [date]);
+  }, [date, clock]);
 
   const items = useMemo<Item[]>(() => {
     if (!day) return [];
@@ -48,8 +78,31 @@ export function DayView({ date, config, onDate }: Props) {
       ...(day.gaps ?? []).map((g) => ({ kind: 'gap' as const, g, t: g.startMs, order: -2 })),
     ];
     // 同じ時刻なら、移動 → 主な滞在 → 入れ子の場所 の順
-    return list.sort((x, y) => x.t - y.t || x.order - y.order);
+    list.sort((x, y) => x.t - y.t || x.order - y.order);
+    if (day.clock === 'home') return list;
+    // 現地時刻のときは、時差が変わったところに区切りの行を入れる（入れ子の滞在は外の滞在と同じ時差なので見ない）
+    const out: Item[] = [];
+    let offset: number | null = null;
+    for (const it of list) {
+      if (it.kind !== 'visit' || it.v.hierarchyLevel === 0) {
+        const o = offsetOf(startOf(it));
+        if (offset !== null && o !== offset) out.push({ kind: 'zone', offset: o, at: it.t });
+        offset = o;
+      }
+      out.push(it);
+    }
+    return out;
   }, [day]);
+
+  // この日の時差（現地時刻のとき）。途中で変わった日は、最初と最後
+  const zones = useMemo(() => {
+    const list = items.filter((it) => it.kind !== 'zone').map((it) => offsetOf(startOf(it)));
+    return list.length ? [list[0], list[list.length - 1]] : [];
+  }, [items]);
+  const home = config.tzOffsetMinutes;
+  const abroad = day?.clock === 'local' && zones.some((o) => o !== home);
+  // 現地時刻で区切って、時差が変わったために 24 時間でなくなった日の長さ（時間）
+  const hours = day?.clock === 'local' && day.toMs - day.fromMs !== 86400_000 ? Math.round((day.toMs - day.fromMs) / 360_000) / 10 : null;
 
   // 名前を付けたら、同じ場所の他の滞在にも反映する
   const updateNote = (placeId: string, note: Visit['note']) => {
@@ -74,6 +127,20 @@ export function DayView({ date, config, onDate }: Props) {
         </div>
 
         <h2 class="day-title">{dateLabel(date)}</h2>
+        {(abroad || hours !== null || clock === 'home') && (
+          <div class="day-clock">
+            {day?.clock === 'local' && (abroad || hours !== null) && zones.length > 0 && (
+              <span class="muted">
+                現地時刻（{zones[0] === zones[1] ? utcLabel(zones[0]) : `${utcLabel(zones[0])} → ${utcLabel(zones[1])}`}）
+                {hours !== null && `・時差が変わったため、この日は ${hours} 時間です`}
+              </span>
+            )}
+            <label class="check">
+              <input type="checkbox" checked={clock === 'home'} onChange={(e) => changeClock(e.currentTarget.checked ? 'home' : 'local')} />
+              {homeClockName(home)}で見る
+            </label>
+          </div>
+        )}
         {day && (day.visits.length > 0 || day.activities.length > 0) && (
           <p class="muted">滞在 {day.visits.filter((v) => v.hierarchyLevel === 0).length} 件・移動 {km(totalKm)}</p>
         )}
@@ -101,8 +168,10 @@ export function DayView({ date, config, onDate }: Props) {
               />
             ) : it.kind === 'activity' ? (
               <ActivityItem key={`a${it.a.id}`} a={it.a} date={date} />
-            ) : (
+            ) : it.kind === 'gap' ? (
               <GapItem key={`g${it.g.startMs}`} g={it.g} date={date} />
+            ) : (
+              <ZoneItem key={`z${it.at}`} offset={it.offset} home={home} />
             ),
           )}
         </ol>
@@ -224,6 +293,17 @@ function VisitItem({ v, no, date, selected, onSelect, onNote }: {
           />
         )}
       </div>
+    </li>
+  );
+}
+
+/** 時差が変わったところの区切り（現地時刻で出しているとき） */
+function ZoneItem({ offset, home }: { offset: number; home: number }) {
+  const diff = (offset - home) / 60;
+  return (
+    <li class="zone-change muted">
+      ここから {utcLabel(offset)}
+      {diff !== 0 && `（${homeClockName(home)}との時差 ${diff > 0 ? '+' : '−'}${Math.abs(diff)} 時間）`}
     </li>
   );
 }
