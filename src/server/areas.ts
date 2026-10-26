@@ -7,7 +7,7 @@ import { assignOsmPoi } from './osmpoi';
 import { assignTakeout, TAKEOUT_SOURCES, type TakeoutOptions } from './takeout';
 import { assignSwarm, SWARM_SOURCE } from './swarm';
 import { rebuildLabelStops } from './labelstops';
-import { rebuildEstimatedMoves } from './estmoves';
+import { fillMissingDistances, rebuildEstimatedMoves } from './estmoves';
 import { sourceName } from './labels';
 import type { AssignStats } from '../shared/types';
 import { distM, getKv, loadedKey, markChecked, pendingTargets, setKv, upsertLabel, type Target } from './labelstore';
@@ -385,7 +385,8 @@ export function assignAll(db: DatabaseSync, opts: AssignOptions): AssignStats {
 function runAssign(db: DatabaseSync, opts: AssignOptions, targetsOf: (source: string) => Target[]): AssignStats {
   // ラベルを付けた場所への立ち寄り（推定の滞在）を作り直す。新しくできた場所（label:…）もこのあと調べる
   rebuildLabelStops(db, { stopM: opts.labelStopM, labelM: opts.takeout.labelM, tzOffsetMinutes: opts.tzOffsetMinutes });
-  // 移動の記録がない移動（推定の移動）を作り直す。推定の立ち寄りも手がかりにするので、そのあとに
+  // 距離が 0 で記録された移動に距離を補い、移動の記録がない移動（推定の移動）を作り直す。推定の立ち寄りも手がかりにするので、そのあとに
+  fillMissingDistances(db);
   rebuildEstimatedMoves(db);
   const bySource: AssignStats['bySource'] = [];
   const add = (source: string, targets: Target[], assigned: number) => {

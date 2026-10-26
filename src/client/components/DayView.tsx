@@ -330,7 +330,7 @@ function ActivityItem({ a, date }: { a: Activity; date: string }) {
       <span class="activity-icon">{icon}</span>
       <span>
         {label}
-        {a.distanceM > 0 && ` ${km(a.distanceM)}`}
+        {a.distanceM > 0 && ` ${a.distanceEstimated ? '約 ' : ''}${km(a.distanceM)}`}
         <span class="muted">
           {' '}{timeOnDay(a.start, date)} 〜 {timeOnDay(a.end, date)}（{duration(a.startMs, a.endMs)}）
         </span>

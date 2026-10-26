@@ -7,7 +7,7 @@ import { osmPoiStatus } from './osmpoi';
 import { takeoutStatus } from './takeout';
 import { swarmStatus } from './swarm';
 import { nameKey } from './mapslink';
-import { rebuildEstimatedMoves } from './estmoves';
+import { fillMissingDistances, rebuildEstimatedMoves } from './estmoves';
 import { ADDRESS_COLUMNS, NAME_COLUMNS, bestAddressJoin, bestNameJoin, labelLikeSql, labelOrderSql, sourceName } from './labels';
 import type {
   Activity,
@@ -90,7 +90,9 @@ CREATE TABLE IF NOT EXISTS activities (
   parking_lng REAL,
   parking_ms INTEGER,
   -- 記録と記録の間から推定した移動（estmoves.ts）
-  estimated INTEGER NOT NULL DEFAULT 0
+  estimated INTEGER NOT NULL DEFAULT 0,
+  -- 距離が 0（または直線距離より短い）で記録されていたので、経路の点から補った（estmoves.ts の fillMissingDistances）
+  distance_estimated INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS activities_time ON activities(start_ms, end_ms);
 CREATE INDEX IF NOT EXISTS activities_date ON activities(local_date);
@@ -334,6 +336,7 @@ export function openUserDb(dataDir: string, user: string): DatabaseSync {
   if (visitCols.length && !visitCols.includes('estimated')) db.exec('ALTER TABLE visits ADD COLUMN estimated INTEGER NOT NULL DEFAULT 0');
   const activityCols = (db.prepare('PRAGMA table_info(activities)').all() as any[]).map((r) => r.name as string);
   if (activityCols.length && !activityCols.includes('estimated')) db.exec('ALTER TABLE activities ADD COLUMN estimated INTEGER NOT NULL DEFAULT 0');
+  if (activityCols.length && !activityCols.includes('distance_estimated')) db.exec('ALTER TABLE activities ADD COLUMN distance_estimated INTEGER NOT NULL DEFAULT 0');
   const importCols = (db.prepare('PRAGMA table_info(imports)').all() as any[]).map((r) => r.name as string);
   if (importCols.length && !importCols.includes('kind')) db.exec("ALTER TABLE imports ADD COLUMN kind TEXT NOT NULL DEFAULT 'timeline'; ALTER TABLE imports ADD COLUMN detail TEXT;");
   const bookmarkCols = (db.prepare('PRAGMA table_info(bookmarks)').all() as any[]).map((r) => r.name as string);
@@ -344,6 +347,11 @@ export function openUserDb(dataDir: string, user: string): DatabaseSync {
   db.exec(SCHEMA);
   fixLocalTimes(db);
   // 推定の移動（estmoves.ts）を足す前の DB は、ここで 1 回作る（そのあとは取り込みのたびに作り直す）
+  // 移動の距離を補う処理（estmoves.ts）も同じ
+  if (!db.prepare('SELECT 1 FROM kv WHERE key = ?').get(DISTANCES_KEY)) {
+    fillMissingDistances(db);
+    db.prepare('INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)').run(DISTANCES_KEY, new Date().toISOString());
+  }
   if (!db.prepare('SELECT 1 FROM kv WHERE key = ?').get(ESTIMATED_MOVES_KEY)) {
     rebuildEstimatedMoves(db);
     db.prepare('INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)').run(ESTIMATED_MOVES_KEY, new Date().toISOString());
@@ -438,6 +446,7 @@ function toActivity(r: Row): Activity {
     endLat: r.end_lat,
     endLng: r.end_lng,
     estimated: !!r.estimated,
+    distanceEstimated: !!r.distance_estimated,
   };
 }
 
@@ -731,6 +740,8 @@ export function containedPlaceName(db: DatabaseSync, text: string): string {
 
 /** 推定の移動を作ったかの印（kv） */
 const ESTIMATED_MOVES_KEY = 'estimatedMovesBuilt';
+/** 移動の距離を補ったかの印（kv） */
+const DISTANCES_KEY = 'distancesFilled';
 
 /** 取り込んだ記録の時刻を、現地時刻に直したかの印（kv） */
 const LOCAL_TIMES_KEY = 'localTimesFixed';

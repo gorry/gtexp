@@ -37,6 +37,48 @@ function offsetMin(local: string): number {
   return m ? (m[1] === '-' ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3])) : 0;
 }
 
+/** 距離を補う、記録された距離が直線距離に足りない割合（これより短ければ補う） */
+const SHORT_RATIO = 0.9;
+/** 記録された距離が短いときに補う、直線距離の下限（m。近い所は位置のぶれで直線距離が長めに出るため） */
+const SHORT_MIN_M = 1000;
+
+/**
+ * 移動の距離が 0（またはありえないほど短い）ものに、距離を補う（activities の distance_estimated = 1）。
+ * タイムラインの移動は、距離が 0 で記録されていることがある（電車で 100km 以上動いた移動や、飛行機の移動でも）。
+ * その移動の時間の経路の点を、始まりの位置から終わりの位置までたどった距離にする（点がなければ直線距離。短くても直線距離）。
+ * 記録された距離が直線距離の SHORT_RATIO より短いもの（直線距離が SHORT_MIN_M 以上のとき）も同じように補う。
+ * 取り込みのたびと「今すぐ照合する」で、推定の移動を作る前に行う（取り込み直した移動は、元の距離に戻ってから補われる）
+ */
+export function fillMissingDistances(db: DatabaseSync): number {
+  let count = 0;
+  transaction(db, () => {
+    const points = db.prepare('SELECT lat, lng FROM path_points WHERE t_ms >= ? AND t_ms <= ? ORDER BY t_ms');
+    const up = db.prepare('UPDATE activities SET distance_m = ?, distance_estimated = 1 WHERE id = ?');
+    type R = { id: number; s: number; e: number; m: number; slat: number; slng: number; elat: number; elng: number };
+    const rows = db
+      .prepare(
+        `SELECT id, start_ms AS s, end_ms AS e, distance_m AS m, start_lat AS slat, start_lng AS slng, end_lat AS elat, end_lng AS elng
+         FROM activities WHERE estimated = 0 AND distance_estimated = 0`,
+      )
+      .all() as R[];
+    for (const r of rows) {
+      const straight = greatCircleM(r.slat, r.slng, r.elat, r.elng);
+      const missing = r.m <= 0 ? straight > 0 : straight >= SHORT_MIN_M && r.m < straight * SHORT_RATIO;
+      if (!missing) continue;
+      let distance = 0;
+      let at = { lat: r.slat, lng: r.slng };
+      for (const p of points.all(r.s, r.e) as { lat: number; lng: number }[]) {
+        distance += greatCircleM(at.lat, at.lng, p.lat, p.lng);
+        at = p;
+      }
+      distance += greatCircleM(at.lat, at.lng, r.elat, r.elng);
+      up.run(Math.max(distance, straight, r.m), r.id);
+      count++;
+    }
+  });
+  return count;
+}
+
 /** 推定の移動を作り直す（前に作った分は消す）。作った数を返す */
 export function rebuildEstimatedMoves(db: DatabaseSync): number {
   let count = 0;

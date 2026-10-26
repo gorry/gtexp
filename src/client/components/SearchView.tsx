@@ -444,7 +444,7 @@ function ActivityRow({ a }: { a: Activity }) {
       <a class="record-date" href={`#/day/${date}`}>{shortDate(date)}</a>
       <span class="muted">{hhmm(a.start)}〜{hhmm(a.end)}（{duration(a.startMs, a.endMs)}）</span>
       <span>{icon} {label}</span>
-      {a.distanceM > 0 && <span>{km(a.distanceM)}</span>}
+      {a.distanceM > 0 && <span>{a.distanceEstimated ? '約 ' : ''}{km(a.distanceM)}</span>}
     </li>
   );
 }

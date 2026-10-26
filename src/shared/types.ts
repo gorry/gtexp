@@ -111,6 +111,8 @@ export interface Activity {
   endLng: number;
   /** 記録と記録の間から推定した移動（タイムラインに移動の記録がなかったもの） */
   estimated?: boolean;
+  /** 距離が 0（または直線距離より短い）で記録されていたので、経路の点から補った */
+  distanceEstimated?: boolean;
 }
 
 export interface Trip {
