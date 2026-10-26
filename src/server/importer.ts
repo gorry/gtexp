@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { rebuildPlaces, transaction } from './db';
+import { localIso, rebuildPlaces, transaction } from './db';
 import { assignForImport, type AssignOptions } from './areas';
 import type { AssignStats } from '../shared/types';
 
@@ -81,14 +81,18 @@ export function importTimeline(
     for (const s of segments) {
       const startMs = Date.parse(s.startTime);
       const endMs = Date.parse(s.endTime);
-      const localDate = String(s.startTime).slice(0, 10);
+      // 時刻の文字列は端末の時差（日本なら +09:00）で書かれているので、現地の時差の項目があればそれで現地時刻に直す
       const offset = s.startTimeTimezoneUtcOffsetMinutes ?? null;
+      const endOffset = s.endTimeTimezoneUtcOffsetMinutes ?? offset;
+      const startLocal = offset != null ? localIso(startMs, offset * 60_000) : String(s.startTime);
+      const endLocal = endOffset != null ? localIso(endMs, endOffset * 60_000) : String(s.endTime);
+      const localDate = startLocal.slice(0, 10);
 
       if (s.visit) {
         const c = s.visit.topCandidate ?? {};
         const ll = parseLatLng(c.placeLocation?.latLng);
         if (ll && c.placeId) {
-          insVisit.run(startMs, endMs, s.startTime, s.endTime, localDate, offset, c.placeId,
+          insVisit.run(startMs, endMs, startLocal, endLocal, localDate, offset, c.placeId,
             c.semanticType ?? 'UNKNOWN', ll[0], ll[1], s.visit.probability ?? null,
             c.probability ?? null, s.visit.hierarchyLevel ?? 0);
           stats.visits++;
@@ -100,7 +104,7 @@ export function importTimeline(
         const to = parseLatLng(a.end?.latLng);
         if (from && to) {
           const parking = parseLatLng(a.parking?.location?.latLng);
-          insActivity.run(startMs, endMs, s.startTime, s.endTime, localDate, offset,
+          insActivity.run(startMs, endMs, startLocal, endLocal, localDate, offset,
             a.topCandidate?.type ?? 'UNKNOWN_ACTIVITY_TYPE', a.distanceMeters ?? 0,
             a.probability ?? null, a.topCandidate?.probability ?? null, from[0], from[1], to[0], to[1],
             parking?.[0] ?? null, parking?.[1] ?? null,
@@ -121,7 +125,7 @@ export function importTimeline(
       if (s.timelineMemory?.trip) {
         const trip = s.timelineMemory.trip;
         const dest = (trip.destinations ?? []).map((d: any) => d.identifier?.placeId).filter(Boolean);
-        insTrip.run(startMs, endMs, s.startTime, s.endTime, trip.distanceFromOriginKms ?? null, JSON.stringify(dest));
+        insTrip.run(startMs, endMs, startLocal, endLocal, trip.distanceFromOriginKms ?? null, JSON.stringify(dest));
         stats.trips++;
       }
     }

@@ -337,6 +337,7 @@ export function openUserDb(dataDir: string, user: string): DatabaseSync {
     db.exec('ALTER TABLE bookmarks ADD COLUMN position INTEGER NOT NULL DEFAULT 0; UPDATE bookmarks SET position = -id;');
   }
   db.exec(SCHEMA);
+  fixLocalTimes(db);
   db.prepare('ATTACH DATABASE ? AS shared').run(sharedDbPath(dataDir));
   db.exec('PRAGMA shared.journal_mode = WAL;');
   return db;
@@ -715,6 +716,62 @@ export function containedPlaceName(db: DatabaseSync, text: string): string {
     }
   }
   return best;
+}
+
+/** 取り込んだ記録の時刻を、現地時刻に直したかの印（kv） */
+const LOCAL_TIMES_KEY = 'localTimesFixed';
+
+/**
+ * 前の版で取り込んだ記録の時刻（start_local・end_local・local_date）を、現地時刻に直す（1 回だけ）。
+ * Google のエクスポートの時刻は端末の時差（日本なら +09:00）で書かれていて、現地の時差は別の項目
+ * （startTimeTimezoneUtcOffsetMinutes・endTimeTimezoneUtcOffsetMinutes）にある。前の版は時刻の文字列をそのまま
+ * 使っていたので、海外の記録が日本時間のままだった。保存してあるのは始まりの時差（utc_offset_min）だけなので、
+ * 移動と旅行の終わりは、その時刻に始まった（その時刻より後で最初の）記録の時差を使う。取り込み直すと、元データの時差で入る
+ */
+function fixLocalTimes(db: DatabaseSync): void {
+  if (db.prepare('SELECT 1 FROM kv WHERE key = ?').get(LOCAL_TIMES_KEY)) return;
+  const iso = (ms: number, min: number) => localIso(ms, min * 60_000);
+  // 時刻の索引を使えるよう、滞在と移動を別々に引いて、近い方を取る
+  type O = { s: number; off: number };
+  const pick = (dir: 'next' | 'prev') =>
+    (['visits', 'activities'] as const).map((t) =>
+      db.prepare(
+        `SELECT start_ms AS s, utc_offset_min AS off FROM ${t} WHERE start_ms ${dir === 'next' ? '>=' : '<='} ? AND utc_offset_min IS NOT NULL
+         ORDER BY start_ms ${dir === 'next' ? 'ASC' : 'DESC'} LIMIT 1`,
+      ),
+    );
+  const nextStmts = pick('next');
+  const prevStmts = pick('prev');
+  /** その時刻以後に始まった最初の記録の時差（なければ fallback） */
+  const offAfter = (ms: number, fallback: number) => {
+    const rows = nextStmts.map((st) => st.get(ms) as O | undefined).filter((r): r is O => !!r);
+    return rows.length ? rows.reduce((x, y) => (y.s < x.s ? y : x)).off : fallback;
+  };
+  /** その時刻までに始まった最後の記録の時差（なければ null） */
+  const offAt = (ms: number) => {
+    const rows = prevStmts.map((st) => st.get(ms) as O | undefined).filter((r): r is O => !!r);
+    return rows.length ? rows.reduce((x, y) => (y.s > x.s ? y : x)).off : null;
+  };
+  transaction(db, () => {
+    const upVisit = db.prepare('UPDATE visits SET start_local = ?, end_local = ?, local_date = ? WHERE id = ?');
+    for (const r of db.prepare('SELECT id, start_ms, end_ms, utc_offset_min AS off FROM visits WHERE utc_offset_min IS NOT NULL').all() as Row[]) {
+      const sl = iso(r.start_ms, r.off);
+      upVisit.run(sl, iso(r.end_ms, r.off), sl.slice(0, 10), r.id);
+    }
+    const upAct = db.prepare('UPDATE activities SET start_local = ?, end_local = ?, local_date = ? WHERE id = ?');
+    for (const r of db.prepare('SELECT id, start_ms, end_ms, utc_offset_min AS off FROM activities WHERE utc_offset_min IS NOT NULL').all() as Row[]) {
+      const sl = iso(r.start_ms, r.off);
+      upAct.run(sl, iso(r.end_ms, offAfter(r.end_ms, r.off)), sl.slice(0, 10), r.id);
+    }
+    const upTrip = db.prepare('UPDATE trips SET start_local = ?, end_local = ? WHERE id = ?');
+    for (const r of db.prepare('SELECT id, start_ms, end_ms FROM trips').all() as Row[]) {
+      // 始まりは、その時刻に始まった記録（出発の移動）の時差。終わりは、その後に始まった記録（着いた所）の時差
+      const so = offAt(r.start_ms) ?? offAfter(r.start_ms, NaN);
+      const eo = offAfter(r.end_ms, offAt(r.end_ms) ?? NaN);
+      if (Number.isFinite(so) && Number.isFinite(eo)) upTrip.run(iso(r.start_ms, so), iso(r.end_ms, eo), r.id);
+    }
+    db.prepare('INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)').run(LOCAL_TIMES_KEY, new Date().toISOString());
+  });
 }
 
 /** 場所ごとに訪問を集計する。期間・範囲で絞ると、その中での回数になる */
@@ -1185,8 +1242,8 @@ export function gapsIn(db: DatabaseSync, lo: number, hi: number): GapSpan[] {
   return gaps.filter((g) => g.e > lo && g.s < hi);
 }
 
-/** 現地時刻の ISO 形式（2025-01-12T23:10:00.000+09:00） */
-function localIso(ms: number, off: number): string {
+/** 現地時刻の ISO 形式（2025-01-12T23:10:00.000+09:00）。off は時差（ミリ秒） */
+export function localIso(ms: number, off: number): string {
   const sign = off < 0 ? '-' : '+';
   const min = Math.abs(off) / 60_000;
   return `${new Date(ms + off).toISOString().slice(0, 23)}${sign}${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
