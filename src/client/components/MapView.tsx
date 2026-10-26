@@ -64,7 +64,7 @@ export function MapView({ apiKey, mapId, visits, activities, path, selectedId, o
       const line = new google.maps.Polyline({
         map,
         path: [{ lat: a.startLat, lng: a.startLng }, { lat: a.endLat, lng: a.endLng }],
-        geodesic: a.type === 'FLYING',
+        geodesic: a.type === 'FLYING' || a.type === 'ESTIMATED_FLYING',
         strokeOpacity: 0,
         icons: [{ icon: { path: 'M 0,-1 0,1', strokeOpacity: 0.7, strokeColor: '#5f6368', scale: 3 }, offset: '0', repeat: '14px' }],
       });

@@ -109,6 +109,8 @@ export interface Activity {
   startLng: number;
   endLat: number;
   endLng: number;
+  /** 記録と記録の間から推定した移動（タイムラインに移動の記録がなかったもの） */
+  estimated?: boolean;
 }
 
 export interface Trip {

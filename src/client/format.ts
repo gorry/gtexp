@@ -38,6 +38,9 @@ const ACTIVITY_LABELS: Record<string, [string, string]> = {
   IN_FERRY: ['⛴️', 'フェリー'],
   FLYING: ['✈️', '飛行機'],
   SKIING: ['⛷️', 'スキー'],
+  // 記録と記録の間から推定した移動（サーバーの estmoves.ts）
+  ESTIMATED_FLYING: ['✈️', '飛行機（推定）'],
+  ESTIMATED_UNKNOWN: ['❔', '移動手段不明（推定）'],
 };
 
 /** 移動手段の一覧（表示順） */

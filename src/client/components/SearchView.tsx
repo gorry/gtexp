@@ -21,11 +21,13 @@ interface Filters {
   q: string;
   kind: PlaceKind;
   modes: string[];
+  /** 推定の移動（移動の記録がなかった所）を含めるか */
+  est: boolean;
   group: SearchGroup;
   measure: Measure;
 }
 
-const DEFAULTS: Filters = { target: 'visits', from: '', to: '', weekdays: [], q: '', kind: '', modes: [], group: 'year', measure: 'count' };
+const DEFAULTS: Filters = { target: 'visits', from: '', to: '', weekdays: [], q: '', kind: '', modes: [], est: true, group: 'year', measure: 'count' };
 
 function filtersFrom(query: URLSearchParams): Filters {
   const list = (key: string) => (query.get(key) ?? '').split(',').filter(Boolean);
@@ -37,6 +39,7 @@ function filtersFrom(query: URLSearchParams): Filters {
     q: query.get('q') ?? '',
     kind: (query.get('kind') ?? '') as PlaceKind,
     modes: list('modes'),
+    est: query.get('est') !== '0',
     group: (query.get('group') as SearchGroup) || DEFAULTS.group,
     measure: (query.get('measure') as Measure) || DEFAULTS.measure,
   };
@@ -52,8 +55,9 @@ function filtersToQuery(f: Filters, forApi: boolean): URLSearchParams {
   if (hasPlaceFilter(f.target)) {
     if (f.q) p.set('q', f.q);
     if (f.kind) p.set('kind', f.kind);
-  } else if (f.target === 'activities' && f.modes.length) {
-    p.set('modes', f.modes.join(','));
+  } else if (f.target === 'activities') {
+    if (f.modes.length) p.set('modes', f.modes.join(','));
+    if (!f.est) p.set('est', '0');
   }
   if (forApi || f.group !== DEFAULTS.group) p.set('group', f.group);
   if (!forApi && f.measure !== DEFAULTS.measure) p.set('measure', f.measure);
@@ -265,6 +269,10 @@ export function SearchView({ query }: { query: URLSearchParams }) {
               );
             })}
             <span class="muted chips-note">{filters.modes.length ? '' : 'すべての移動手段'}</span>
+            <label class="check">
+              <input type="checkbox" checked={filters.est} onChange={(e) => set({ est: e.currentTarget.checked })} />
+              推定の移動を含める
+            </label>
           </div>
         ) : (
           <p class="muted note">滞在・移動のいずれも記録されていない時間帯です（10 分未満の空白を除く）。端末の電源オフや位置情報の一時停止などにより発生します。</p>

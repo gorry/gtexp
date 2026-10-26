@@ -180,7 +180,7 @@ function parseSearchQuery(p: URLSearchParams): SearchQuery {
   if (weekdays.some((n) => !Number.isInteger(n) || n < 0 || n > 6)) throw new HttpError(400, '曜日の指定が正しくありません。');
   const modes = list('modes');
   if (modes.some((m) => !/^[A-Z_]+$/.test(m))) throw new HttpError(400, '移動手段の指定が正しくありません。');
-  return { target, from: base.from, to: base.to, weekdays, q: base.q, kind: base.kind, modes, group, limit: base.limit, offset: base.offset };
+  return { target, from: base.from, to: base.to, weekdays, q: base.q, kind: base.kind, modes, estimated: p.get('est') !== '0', group, limit: base.limit, offset: base.offset };
 }
 
 /**

@@ -96,7 +96,7 @@ export function rebuildLabelStops(db: DatabaseSync, opts: LabelStopOptions): num
       return true;
     };
     const pts: Pt[] = [...path];
-    for (const r of db.prepare('SELECT start_ms, end_ms, start_lat, start_lng, end_lat, end_lng FROM activities').iterate() as Iterable<any>) {
+    for (const r of db.prepare('SELECT start_ms, end_ms, start_lat, start_lng, end_lat, end_lng FROM activities WHERE estimated = 0').iterate() as Iterable<any>) {
       for (const e of [{ t: r.start_ms, lat: r.start_lat, lng: r.start_lng }, { t: r.end_ms, lat: r.end_lat, lng: r.end_lng }]) {
         if (agreesWithPath(e)) pts.push(e);
       }
@@ -105,7 +105,7 @@ export function rebuildLabelStops(db: DatabaseSync, opts: LabelStopOptions): num
 
     // 時差：その時刻の前の滞在か移動のもの
     const offsetAt = db.prepare(
-      'SELECT COALESCE((SELECT utc_offset_min FROM activities WHERE start_ms <= ? AND utc_offset_min IS NOT NULL ORDER BY start_ms DESC LIMIT 1), ?) AS o',
+      'SELECT COALESCE((SELECT utc_offset_min FROM activities WHERE estimated = 0 AND start_ms <= ? AND utc_offset_min IS NOT NULL ORDER BY start_ms DESC LIMIT 1), ?) AS o',
     );
     // 別の場所の本当の滞在（時間の範囲で探す）
     const realBetween = db.prepare('SELECT start_ms, lat, lng FROM visits WHERE estimated = 0 AND start_ms < ? AND end_ms > ? ORDER BY start_ms');

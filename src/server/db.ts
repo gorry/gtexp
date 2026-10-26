@@ -7,6 +7,7 @@ import { osmPoiStatus } from './osmpoi';
 import { takeoutStatus } from './takeout';
 import { swarmStatus } from './swarm';
 import { nameKey } from './mapslink';
+import { rebuildEstimatedMoves } from './estmoves';
 import { ADDRESS_COLUMNS, NAME_COLUMNS, bestAddressJoin, bestNameJoin, labelLikeSql, labelOrderSql, sourceName } from './labels';
 import type {
   Activity,
@@ -87,7 +88,9 @@ CREATE TABLE IF NOT EXISTS activities (
   end_lng REAL NOT NULL,
   parking_lat REAL,
   parking_lng REAL,
-  parking_ms INTEGER
+  parking_ms INTEGER,
+  -- 記録と記録の間から推定した移動（estmoves.ts）
+  estimated INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS activities_time ON activities(start_ms, end_ms);
 CREATE INDEX IF NOT EXISTS activities_date ON activities(local_date);
@@ -329,6 +332,8 @@ export function openUserDb(dataDir: string, user: string): DatabaseSync {
   // 前の版で作った DB には、あとから足した列がない
   const visitCols = (db.prepare('PRAGMA table_info(visits)').all() as any[]).map((r) => r.name as string);
   if (visitCols.length && !visitCols.includes('estimated')) db.exec('ALTER TABLE visits ADD COLUMN estimated INTEGER NOT NULL DEFAULT 0');
+  const activityCols = (db.prepare('PRAGMA table_info(activities)').all() as any[]).map((r) => r.name as string);
+  if (activityCols.length && !activityCols.includes('estimated')) db.exec('ALTER TABLE activities ADD COLUMN estimated INTEGER NOT NULL DEFAULT 0');
   const importCols = (db.prepare('PRAGMA table_info(imports)').all() as any[]).map((r) => r.name as string);
   if (importCols.length && !importCols.includes('kind')) db.exec("ALTER TABLE imports ADD COLUMN kind TEXT NOT NULL DEFAULT 'timeline'; ALTER TABLE imports ADD COLUMN detail TEXT;");
   const bookmarkCols = (db.prepare('PRAGMA table_info(bookmarks)').all() as any[]).map((r) => r.name as string);
@@ -338,6 +343,11 @@ export function openUserDb(dataDir: string, user: string): DatabaseSync {
   }
   db.exec(SCHEMA);
   fixLocalTimes(db);
+  // 推定の移動（estmoves.ts）を足す前の DB は、ここで 1 回作る（そのあとは取り込みのたびに作り直す）
+  if (!db.prepare('SELECT 1 FROM kv WHERE key = ?').get(ESTIMATED_MOVES_KEY)) {
+    rebuildEstimatedMoves(db);
+    db.prepare('INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)').run(ESTIMATED_MOVES_KEY, new Date().toISOString());
+  }
   db.prepare('ATTACH DATABASE ? AS shared').run(sharedDbPath(dataDir));
   db.exec('PRAGMA shared.journal_mode = WAL;');
   return db;
@@ -427,6 +437,7 @@ function toActivity(r: Row): Activity {
     startLng: r.start_lng,
     endLat: r.end_lat,
     endLng: r.end_lng,
+    estimated: !!r.estimated,
   };
 }
 
@@ -718,6 +729,9 @@ export function containedPlaceName(db: DatabaseSync, text: string): string {
   return best;
 }
 
+/** 推定の移動を作ったかの印（kv） */
+const ESTIMATED_MOVES_KEY = 'estimatedMovesBuilt';
+
 /** 取り込んだ記録の時刻を、現地時刻に直したかの印（kv） */
 const LOCAL_TIMES_KEY = 'localTimesFixed';
 
@@ -931,6 +945,8 @@ export interface SearchQuery {
   kind: PlaceKind;
   /** 移動だけ：移動手段。空ならすべて */
   modes: string[];
+  /** 推定の移動（estmoves.ts）を含めるか */
+  estimated: boolean;
   group: SearchGroup;
   limit: number;
   offset: number;
@@ -1026,6 +1042,7 @@ export function search(db: DatabaseSync, query: SearchQuery): SearchResponse {
     if (!query.q && !query.kind) where.push('v.hierarchy_level = 0');
   } else {
     from = 'activities a';
+    if (!query.estimated) where.push('a.estimated = 0');
     if (query.modes.length) {
       where.push(`a.type IN (${query.modes.map(() => '?').join(',')})`);
       params.push(...query.modes);
