@@ -298,7 +298,7 @@ export interface PlaceDetailResponse {
 /** 集計の対象とまとめ方 */
 /** 滞在・移動・記録なし（滞在にも移動にも入っていない時間）・出発（滞在を終えて移動を始めた）・到着（移動を終えて滞在を始めた） */
 export type SearchTarget = 'visits' | 'activities' | 'gaps' | 'departures' | 'arrivals';
-export type SearchGroup = 'year' | 'month' | 'weekday' | 'hour' | 'mode';
+export type SearchGroup = 'year' | 'month' | 'day' | 'weekday' | 'hour' | 'mode';
 
 export interface SearchTotals {
   count: number;

@@ -29,11 +29,17 @@ function parseHash(): { page: string; arg: string; query: URLSearchParams } {
 }
 
 function useHash() {
-  const [hash, setHash] = useState(parseHash);
+  // nav は、# が変わったか「戻る」「進む」のたびに増える（同じ URL に戻ったときも画面を作り直すため）
+  const [hash, setHash] = useState(() => ({ ...parseHash(), nav: 0 }));
   useEffect(() => {
-    const on = () => setHash(parseHash());
+    const on = () => setHash((h) => ({ ...parseHash(), nav: h.nav + 1 }));
+    // 画面が pushState で積んだ履歴を「戻る」でたどったときは、hashchange が来ず popstate だけが来る（集計の絞り込みなど）
     addEventListener('hashchange', on);
-    return () => removeEventListener('hashchange', on);
+    addEventListener('popstate', on);
+    return () => {
+      removeEventListener('hashchange', on);
+      removeEventListener('popstate', on);
+    };
   }, []);
   return hash;
 }
@@ -44,7 +50,7 @@ function App() {
   const loggedIn = user == null ? null : !!user;
   const [config, setConfig] = useState<ClientConfig | null>(null);
   const [defaultDate, setDefaultDate] = useState('');
-  const { page, arg, query } = useHash();
+  const { page, arg, query, nav } = useHash();
 
   useEffect(() => {
     setUnauthorizedHandler(() => setUser(''));
@@ -111,7 +117,8 @@ function App() {
         ) : current === 'trip' ? (
           <TripView startMs={Number(arg)} config={config} />
         ) : current === 'search' ? (
-          <SearchView key={query.toString()} query={query} />
+          // 絞り込みは pushState で履歴に積むので、「戻る」で同じ URL に戻っても作り直す（nav）
+          <SearchView key={`${query}|${nav}`} query={query} />
         ) : current === 'place' ? (
           <PlaceView placeId={arg} config={config} />
         ) : (

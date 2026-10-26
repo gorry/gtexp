@@ -1235,6 +1235,14 @@ textarea {
   font-weight: 600;
 }
 
+/* 集計：グラフから絞り込んだ期間（全期間 › 2015年 › 6月） */
+.drill-path {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  margin-bottom: 8px;
+}
 .chips {
   display: flex;
   flex-wrap: wrap;

@@ -167,7 +167,7 @@ function parsePlaceQuery(p: URLSearchParams): PlaceQuery {
 }
 
 const TARGETS: SearchTarget[] = ['visits', 'activities', 'gaps', 'departures', 'arrivals'];
-const GROUPS: SearchGroup[] = ['year', 'month', 'weekday', 'hour', 'mode'];
+const GROUPS: SearchGroup[] = ['year', 'month', 'day', 'weekday', 'hour', 'mode'];
 
 function parseSearchQuery(p: URLSearchParams): SearchQuery {
   const base = parsePlaceQuery(p); // 期間・q・kind・limit・offset の読み方は場所の一覧と同じ

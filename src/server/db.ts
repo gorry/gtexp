@@ -1070,6 +1070,7 @@ export function search(db: DatabaseSync, query: SearchQuery): SearchResponse {
   const groupExpr: Record<SearchGroup, string> = {
     year: `substr(${t}.local_date, 1, 4)`,
     month: `substr(${t}.local_date, 1, 7)`,
+    day: `${t}.local_date`,
     weekday: `strftime('%w', ${t}.local_date)`,
     hour: `substr(${t}.start_local, 12, 2)`,
     mode: isVisits ? `substr(${t}.local_date, 1, 4)` : 'a.type',
@@ -1188,13 +1189,15 @@ function searchTime(
   return { total, byKey };
 }
 
-/** まとめ方の区切り（年 "2025"・月 "2025-08"・曜日 "0"〜"6"・時 "00"〜"23"・移動手段）。local は現地時刻の ISO 形式 */
+/** まとめ方の区切り（年 "2025"・月 "2025-08"・日 "2025-08-31"・曜日 "0"〜"6"・時 "00"〜"23"・移動手段）。local は現地時刻の ISO 形式 */
 function groupKeyOf(group: SearchGroup, local: string, mode: string): string {
   switch (group) {
     case 'year':
       return local.slice(0, 4);
     case 'month':
       return local.slice(0, 7);
+    case 'day':
+      return local.slice(0, 10);
     case 'weekday':
       return String(new Date(`${local.slice(0, 10)}T00:00:00Z`).getUTCDay());
     case 'hour':

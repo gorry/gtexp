@@ -67,6 +67,7 @@ function filtersToQuery(f: Filters, forApi: boolean): URLSearchParams {
 const GROUP_LABELS: Record<SearchGroup, string> = {
   year: '年別',
   month: '月別',
+  day: '日別',
   weekday: '曜日別',
   hour: '時間帯別（開始時刻）',
   mode: '移動手段別',
@@ -106,6 +107,7 @@ function measureText(row: SearchGroupRow, m: Measure, target: SearchTarget): str
 function groupLabel(group: SearchGroup, key: string): string {
   if (group === 'year') return `${key}年`;
   if (group === 'month') return `${key.slice(0, 4)}年${Number(key.slice(5, 7))}月`;
+  if (group === 'day') return `${Number(key.slice(5, 7))}月${Number(key.slice(8, 10))}日`;
   if (group === 'weekday') return `${WEEKDAYS[Number(key)]}曜`;
   if (group === 'hour') return `${Number(key)}時台`;
   const [icon, label] = activityLabel(key);
@@ -131,6 +133,14 @@ function fillGroups(group: SearchGroup, rows: SearchGroupRow[]): SearchGroupRow[
       if (k >= last) break;
       if (++m > 12) [y, m] = [y + 1, 1];
     }
+  } else if (group === 'day' && rows.length && rows.every((r) => /^\d{4}-\d{2}-\d{2}$/.test(r.key))) {
+    const last = rows[rows.length - 1].key;
+    // 念のため 400 日で打ち切る
+    for (let t = Date.parse(`${rows[0].key}T00:00:00Z`), i = 0; i < 400; t += 86400_000, i++) {
+      const k = new Date(t).toISOString().slice(0, 10);
+      keys.push(k);
+      if (k >= last) break;
+    }
   } else return rows;
   return keys.map((k) => byKey.get(k) ?? zero(k));
 }
@@ -143,8 +153,36 @@ function tickFor(group: SearchGroup, key: string, i: number, n: number): string 
     return key.endsWith('-01') || i === 0 ? `'${key.slice(2, 4)}` : '';
   }
   if (group === 'weekday') return WEEKDAYS[Number(key)];
+  if (group === 'day') {
+    // 1か月分くらいなら 1・5・10… 日、それより長ければ各月の 1 日に月を出す
+    const d = Number(key.slice(8, 10));
+    if (n <= 31) return d === 1 || d % 5 === 0 ? String(d) : '';
+    return d === 1 ? `${Number(key.slice(5, 7))}月` : '';
+  }
   if (group === 'hour') return Number(key) % 6 === 0 ? String(Number(key)) : '';
   return '';
+}
+
+/** グラフをクリックしたときの動き（見出しに添える説明） */
+const PICK_HINTS: Partial<Record<SearchGroup, string>> = {
+  year: '（グラフをクリックすると、その年の月別表示に切り替え）',
+  month: '（グラフをクリックすると、その月の日別表示に切り替え）',
+  day: '（グラフをクリックすると、その日の記録を表示）',
+};
+
+/** 月の最後の日（YYYY-MM から YYYY-MM-DD） */
+function monthEnd(ym: string): string {
+  const [y, m] = ym.split('-').map(Number);
+  return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+}
+
+/** 期間が、ちょうど 1 年（YYYY）か 1 か月（YYYY-MM）なら、その年・月 */
+function periodUnit(from: string, to: string): { year: string; month?: string } | null {
+  const y = from.slice(0, 4);
+  if (from === `${y}-01-01` && to === `${y}-12-31`) return { year: y };
+  const ym = from.slice(0, 7);
+  if (from === `${ym}-01` && to === monthEnd(ym)) return { year: y, month: ym };
+  return null;
 }
 
 export function SearchView({ query }: { query: URLSearchParams }) {
@@ -161,6 +199,21 @@ export function SearchView({ query }: { query: URLSearchParams }) {
   const [error, setError] = useState('');
   const request = useRef(0);
   const set = (patch: Partial<Filters>) => setFilters((f) => ({ ...f, ...patch }));
+  /**
+   * グラフから絞り込む・見出しの「全期間 › 2015年」で戻るとき。前の状態に「戻る」で戻れるよう、履歴に積んでから変える
+   * （画面の URL は filters が変わるたびに置き換えている。「戻る」で # が変わると、作り直されて前の条件になる）
+   */
+  const drill = (patch: Partial<Filters>) => {
+    history.pushState(null, '', location.href);
+    set(patch);
+  };
+  const pickHandler = (group: SearchGroup): ((key: string) => void) | undefined => {
+    if (group === 'year') return (y) => drill({ from: `${y}-01-01`, to: `${y}-12-31`, group: 'month' });
+    if (group === 'month') return (ym) => drill({ from: `${ym}-01`, to: monthEnd(ym), group: 'day' });
+    if (group === 'day') return (d) => (location.hash = `#/day/${d}`);
+    return undefined;
+  };
+  const unit = periodUnit(filters.from, filters.to);
 
   useEffect(() => {
     const t = setTimeout(() => set({ q: qInput.trim() }), 300);
@@ -301,6 +354,24 @@ export function SearchView({ query }: { query: URLSearchParams }) {
           </div>
 
           <section class="card">
+            {/* グラフから年・月に絞り込んだときは、上の階層に戻れるようにする */}
+            {unit && (
+              <nav class="drill-path" aria-label="期間">
+                <button type="button" class="text-btn" onClick={() => drill({ from: '', to: '', group: 'year' })}>全期間</button>
+                <span aria-hidden="true"> › </span>
+                {unit.month ? (
+                  <>
+                    <button type="button" class="text-btn" onClick={() => drill({ from: `${unit.year}-01-01`, to: `${unit.year}-12-31`, group: 'month' })}>
+                      {unit.year}年
+                    </button>
+                    <span aria-hidden="true"> › </span>
+                    <span>{Number(unit.month.slice(5, 7))}月</span>
+                  </>
+                ) : (
+                  <span>{unit.year}年</span>
+                )}
+              </nav>
+            )}
             <div class="filter-row chart-controls">
               <select value={filters.group} onChange={(e) => set({ group: e.currentTarget.value as SearchGroup })} aria-label="集計単位">
                 {Object.entries(GROUP_LABELS)
@@ -325,9 +396,9 @@ export function SearchView({ query }: { query: URLSearchParams }) {
               />
             ) : (
               <BarChart
-                caption={`${GROUP_LABELS[group].replace(/（.*）/, '')}の${measureName}${group === 'year' ? '（グラフをクリックすると月別表示に切り替え）' : ''}`}
+                caption={`${GROUP_LABELS[group].replace(/（.*）/, '')}の${measureName}${PICK_HINTS[group] ?? ''}`}
                 bars={bars}
-                onPick={group === 'year' ? (y) => set({ from: `${y}-01-01`, to: `${y}-12-31`, group: 'month' }) : undefined}
+                onPick={pickHandler(group)}
               />
             )}
             <details class="group-table">
