@@ -738,10 +738,10 @@ export function containedPlaceName(db: DatabaseSync, text: string): string {
   return best;
 }
 
-/** 推定の移動を作ったかの印（kv） */
-const ESTIMATED_MOVES_KEY = 'estimatedMovesBuilt';
+/** 推定の移動を作ったかの印（kv）。作り方を変えたら名前を変えて、開いたときに作り直させる */
+const ESTIMATED_MOVES_KEY = 'estimatedMovesBuilt2';
 /** 移動の距離を補ったかの印（kv） */
-const DISTANCES_KEY = 'distancesFilled';
+const DISTANCES_KEY = 'distancesFilled2';
 
 /** 取り込んだ記録の時刻を、現地時刻に直したかの印（kv） */
 const LOCAL_TIMES_KEY = 'localTimesFixed';
