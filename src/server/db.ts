@@ -983,15 +983,17 @@ function splitQuery(q: string): { tags: string[]; text: string } {
 
 /**
  * 検索語の条件。#タグは、自分で付けたタグか Google Takeout の保存リストの名前に「ぴったり」一致するもの。
- * それ以外の語は、名前・メモ・タグ・住所・地点名など（取得方法の細かい項目も含む）の一部に当たるもの。両方あれば両方を満たすもの
+ * それ以外の語は、名前・メモ・タグ・住所・地点名など（取得方法の細かい項目も含む）の一部に当たるもの。
+ * 語を空白で区切って並べたときと、#タグと併せたときは、すべてを満たすもの
  */
 function textFilter(q: string, placeIdExpr: string): { where: string[]; params: string[] } {
   const { tags, text } = splitQuery(q);
   const where: string[] = [];
   const params: string[] = [];
-  if (text) {
+  // 空白（全角も）で区切った語は、すべてを満たすもの。語ごとに別の項目に当たってもよい（「札幌」は住所、「ラーメン」は名前）
+  for (const word of text.split(' ').filter(Boolean)) {
     where.push(`(n.name LIKE ? ESCAPE '\\' OR n.memo LIKE ? ESCAPE '\\' OR n.tags LIKE ? ESCAPE '\\' OR ${labelLikeSql(placeIdExpr)})`);
-    const like = likePattern(text);
+    const like = likePattern(word);
     params.push(like, like, like, like, like);
   }
   for (const tag of tags) {
