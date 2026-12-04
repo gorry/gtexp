@@ -35,6 +35,8 @@ import type {
   SearchTarget,
   SearchTotals,
   SummaryResponse,
+  TagCount,
+  TagsResponse,
   Trip,
   TripDay,
   TripDestination,
@@ -966,6 +968,38 @@ export interface SearchQuery {
 /** タグの表記をそろえる：先頭の #（全角の ＃ も）を外し、空白は _ にする（ハッシュタグは空白を含められないため） */
 export function normalizeTag(tag: string): string {
   return tag.replace(/^[#＃]+/, '').trim().replace(/\s+/g, '_');
+}
+
+/**
+ * 使われているタグの一覧と、それぞれが付いている場所の数（場所の一覧のタグの欄・入力欄の候補）。
+ * 記録のある場所（places）だけを数える（押して絞り込んだときの件数と合わせるため）。期間などの条件には関係なく全体で数える。
+ * 自分で付けたタグと、Takeout の保存リストの名前（検索の #タグと同じく空白は _ に）を分けて返す
+ */
+export function listTags(db: DatabaseSync): TagsResponse {
+  const notes = db
+    .prepare(
+      `SELECT replace(trim(jt.value), ' ', '_') AS tag, COUNT(DISTINCT n.place_id) AS cnt
+       FROM place_notes n JOIN places p ON p.place_id = n.place_id, json_each(n.tags) jt
+       WHERE trim(jt.value) <> ''
+       GROUP BY tag`,
+    )
+    .all() as Row[];
+  const lists = new Map<string, number>();
+  const rows = db
+    .prepare(
+      `SELECT json_extract(l.detail, '$.lists') AS lists FROM place_labels l JOIN places p ON p.place_id = l.place_id
+       WHERE l.source = 'takeout-saved'`,
+    )
+    .all() as Row[];
+  for (const r of rows) {
+    const names = new Set(String(r.lists ?? '').split('、').map((s) => s.replace(/ /g, '_')).filter(Boolean));
+    for (const name of names) lists.set(name, (lists.get(name) ?? 0) + 1);
+  }
+  const byCount = (a: TagCount, b: TagCount) => b.count - a.count || a.tag.localeCompare(b.tag, 'ja');
+  return {
+    notes: notes.map((r) => ({ tag: r.tag as string, count: r.cnt as number })).sort(byCount),
+    lists: [...lists].map(([tag, count]) => ({ tag, count })).sort(byCount),
+  };
 }
 
 /** 検索語を「#タグ」と、それ以外の語に分ける */

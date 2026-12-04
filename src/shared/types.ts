@@ -263,6 +263,19 @@ export interface PlacesResponse {
   items: PlaceSummary[];
 }
 
+/** タグと、そのタグが付いている場所の数（記録のある場所だけを数える） */
+export interface TagCount {
+  /** そろえたタグ（# なし、空白は _） */
+  tag: string;
+  count: number;
+}
+
+/** GET /api/tags：自分で付けたタグと、Google Takeout の保存リストの名前（どちらも件数の多い順） */
+export interface TagsResponse {
+  notes: TagCount[];
+  lists: TagCount[];
+}
+
 export interface PlaceVisit {
   id: number;
   start: string;

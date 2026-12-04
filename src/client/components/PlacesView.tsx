@@ -9,6 +9,7 @@ import { TagList } from './NoteForm';
 import { PeriodPicker } from './PeriodPicker';
 import { ExportLinks } from './ExportLinks';
 import { BulkTags, resetBulkTags } from './BulkTags';
+import { TagPanel } from './TagPanel';
 
 const PAGE = 100;
 /** 地図に出すピンの上限（多すぎると重くなる） */
@@ -109,6 +110,8 @@ export function PlacesView({ config, query }: { config: ClientConfig; query: URL
   const [bulkSelected, setBulkSelected] = useState<Set<string>>(new Set());
   // 地図をその場所に寄せて拡大する指示（seq を変えると同じ場所でももう一度寄せる）
   const [focus, setFocus] = useState<{ placeId: string; seq: number } | null>(null);
+  // タグの欄を読み直させる（まとめてタグ付けでタグを変えたとき）
+  const [tagsVersion, setTagsVersion] = useState(0);
   const request = useRef(0);
 
   // 地図が使えない（キーがない・キーが断られた）ときは範囲で絞れないので、全体を出す
@@ -212,6 +215,7 @@ export function PlacesView({ config, query }: { config: ClientConfig; query: URL
       <aside class="side">
         <div class="filters">
           <input type="search" value={qInput} onInput={(e) => setQInput(e.currentTarget.value)} placeholder="名前・メモ・住所、#タグ、地図の URL で探す" />
+          <TagPanel q={qInput} onChange={setQInput} reload={tagsVersion} />
           <div class="filter-row">
             <select value={filters.kind} onChange={(e) => set({ kind: e.currentTarget.value as PlaceKind })} aria-label="種類">
               {Object.entries(KIND_LABELS).map(([v, l]) => (
@@ -256,7 +260,10 @@ export function PlacesView({ config, query }: { config: ClientConfig; query: URL
           <BulkTags
             params={exportParams()}
             onClose={() => setBulk(false)}
-            onChanged={() => load(0)}
+            onChanged={() => {
+              load(0);
+              setTagsVersion((v) => v + 1);
+            }}
             onItems={(list, sel) => {
               setBulkItems(list);
               setBulkSelected(sel);

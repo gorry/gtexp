@@ -19,6 +19,7 @@ import type {
   TripDetailResponse,
   TripsResponse,
   SummaryResponse,
+  TagsResponse,
   ZipImportResult,
 } from '../shared/types';
 
@@ -116,6 +117,8 @@ export const api = {
   /** まとめてタグを付ける・外す。実際に変わった場所の placeId が返る */
   bulkTags: (body: { placeIds: string[]; add?: string[]; remove?: string[] }) =>
     request<{ changed: string[] }>('POST', '/api/places/tags', body),
+  /** 使われているタグと、付いている場所の数 */
+  tags: () => request<TagsResponse>('GET', '/api/tags'),
   /** Takeout の保存リスト */
   lists: () => request<ListSummary[]>('GET', '/api/lists'),
   listEntries: (list: string) => request<ListEntriesResponse>('GET', `/api/lists/entries?list=${encodeURIComponent(list)}`),

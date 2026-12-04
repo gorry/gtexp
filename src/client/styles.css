@@ -963,6 +963,42 @@ textarea {
   font-size: 14px;
 }
 
+/* 場所の一覧のタグの欄 */
+.tag-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.tag-panel-toggle {
+  font-size: 13px;
+  padding-left: 0;
+}
+
+.tag-panel-head select {
+  width: auto;
+  font-size: 12px;
+}
+
+.tag-panel-list {
+  max-height: 160px;
+  overflow-y: auto;
+  padding: 2px 0;
+}
+
+.tag-panel-sub {
+  font-size: 12px;
+  margin-top: 6px;
+}
+
+.tag-count {
+  margin-left: 5px;
+  font-size: 11px;
+  color: var(--muted);
+  font-weight: 400;
+}
+
 .result-count {
   margin: 10px 0 0;
   font-size: 13px;

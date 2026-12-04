@@ -10,7 +10,7 @@ import { loadConfig, describeConfig, type Config } from './config';
 import { clearMfaPendingCookie, clearSessionCookie, hashPassword, isHttps, issueMfaPendingCookie, issueSessionCookie, loggedInUser, mfaPendingUser, verifyPassword } from './auth';
 import { checkMfaCode, disableMfa, finishMfaSetup, mfaEnabled, otpauthUri, recoveryLeft, renewRecoveryCodes, startMfaSetup } from './mfa';
 import { addUser, checkUserName, deleteUser, getUser, listUsers, rotateSessionKey, setPassword } from './users';
-import { containedPlaceName, recordImport, addBookmark, deleteBookmark, listBookmarks, renameBookmark, reorderBookmarks, bulkTags, normalizeTag, getCalendar, getDay, getPlace, getSummary, getTrip, listImports, listPlaces, placesExtent, listTrips, openSharedDb, openUserDb, savePlaceNote, userDir, search, type PlaceQuery, type SearchQuery } from './db';
+import { containedPlaceName, recordImport, addBookmark, deleteBookmark, listBookmarks, renameBookmark, reorderBookmarks, bulkTags, listTags, normalizeTag, getCalendar, getDay, getPlace, getSummary, getTrip, listImports, listPlaces, placesExtent, listTrips, openSharedDb, openUserDb, savePlaceNote, userDir, search, type PlaceQuery, type SearchQuery } from './db';
 import { importTimeline, isTimelineExport } from './importer';
 import { assignAll, assignForImport, importAreas, type AssignOptions } from './areas';
 import { importTakeoutZips } from './takeout';
@@ -835,6 +835,11 @@ async function route(config: Config, shared: DatabaseSync, req: IncomingMessage,
     const remove = tags(body.remove);
     if (!add.length && !remove.length) throw new HttpError(400, '追加または解除するタグを指定してください');
     sendJson(res, 200, { changed: bulkTags(db, ids, add, remove) });
+    return;
+  }
+  if (path === '/api/tags' && method === 'GET') {
+    // 使われているタグと、付いている場所の数（自分で付けたタグと、Takeout の保存リストの名前）
+    sendJson(res, 200, listTags(db));
     return;
   }
   if (path === '/api/bookmarks' && method === 'GET') {

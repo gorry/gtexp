@@ -3,6 +3,7 @@ import type { PlaceSummary } from '../../shared/types';
 import { api } from '../api';
 import { areaHint, visitName } from './MapView';
 import { hashtag } from './NoteForm';
+import { tagNames, useTags } from '../tags';
 
 /** まとめてタグ付けで並べる上限。これより多いときは絞り込むよう案内する（見えていない分に黙って付けないため） */
 export const BULK_MAX = 1000;
@@ -57,6 +58,10 @@ export function BulkTags({ params, onClose, onChanged, onItems, onFocus }: Props
   const [error, setError] = useState('');
   const [undo, setUndo] = useState<Saved['undo']>(saved?.undo ?? null);
   const request = useRef(0);
+  // タグの入力欄の候補（タグを変えたら読み直す）
+  const [tagsVersion, setTagsVersion] = useState(0);
+  const tagData = useTags(true, tagsVersion);
+  const allTags = useMemo(() => tagNames(tagData), [tagData]);
   // 戻ってきたときは、読み込み後に押していた行まで一覧を送る
   const scrollTo = useRef(saved?.focused ?? null);
 
@@ -147,6 +152,7 @@ export function BulkTags({ params, onClose, onChanged, onItems, onFocus }: Props
       // 反映したので、変えたチェックは捨てて DB の状態を読み直す
       setEdits(new Map());
       await load();
+      setTagsVersion((v) => v + 1);
       onChanged();
     } catch (e) {
       setError((e as Error).message);
@@ -166,6 +172,7 @@ export function BulkTags({ params, onClose, onChanged, onItems, onFocus }: Props
       setUndo(null);
       setEdits(new Map());
       await load();
+      setTagsVersion((v) => v + 1);
       onChanged();
     } catch (e) {
       setError((e as Error).message);
@@ -185,7 +192,12 @@ export function BulkTags({ params, onClose, onChanged, onItems, onFocus }: Props
           onClose();
         }}>閉じる</button>
       </div>
-      <input value={tagInput} onInput={(e) => setTagInput(e.currentTarget.value)} placeholder="タグ（例：#レストラン）" aria-label="タグ" />
+      <input value={tagInput} onInput={(e) => setTagInput(e.currentTarget.value)} placeholder="タグ（例：#レストラン）" aria-label="タグ" list="bulk-tags" autocomplete="off" />
+      <datalist id="bulk-tags">
+        {allTags.map((t) => (
+          <option value={hashtag(t)} />
+        ))}
+      </datalist>
       {tooMany && (
         <p class="error">条件に合う場所が {total.toLocaleString()} か所あります。まとめて操作できるのは {BULK_MAX.toLocaleString()} か所までなので、検索語や期間で絞り込んでください。</p>
       )}
