@@ -108,7 +108,7 @@ export function TagPanel({ q, onChange, reload }: Props) {
       </div>
       {open && tags && (
         <>
-          {total === 0 && <p class="muted note">タグはまだありません。場所の名前・メモ・タグの編集で追加できます。</p>}
+          {total === 0 && <p class="muted note">タグはまだありません。場所の「名前・メモを編集」で追加できます。</p>}
           {tags.notes.length > 0 && row(tags.notes)}
           {tags.lists.length > 0 && (
             <>

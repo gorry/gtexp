@@ -679,6 +679,12 @@ textarea {
   margin-top: 8px;
 }
 
+/* 名前・メモの編集の、登録済みのタグ（押して追加・削除） */
+.note-form-tags {
+  max-height: 96px;
+  overflow-y: auto;
+}
+
 .note-form-buttons {
   display: flex;
   align-items: center;

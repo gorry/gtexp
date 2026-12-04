@@ -52,6 +52,14 @@ export function NoteForm({ placeId, note, onSaved, onCancel }: Props) {
   const tagData = useTags();
   const allTags = useMemo(() => tagNames(tagData), [tagData]);
   const suggestions = useMemo(() => tagSuggestions(tags, allTags), [tags, allTags]);
+  // 登録済みのタグ（自分で付けたもの、件数の多い順）。押すと欄に追加し、もう一度押すと削除する
+  const ownTags = useMemo(() => (tagData?.notes ?? []).map((t) => t.tag), [tagData]);
+  const current = useMemo(() => new Set(parseTags(tags)), [tags]);
+  const toggle = (tag: string) => {
+    const list = parseTags(tags);
+    const next = list.includes(tag) ? list.filter((t) => t !== tag) : [...list, tag];
+    setTags(next.map(hashtag).join(' '));
+  };
 
   const save = async (e: Event) => {
     e.preventDefault();
@@ -76,6 +84,15 @@ export function NoteForm({ placeId, note, onSaved, onCancel }: Props) {
           <option value={s} />
         ))}
       </datalist>
+      {ownTags.length > 0 && (
+        <div class="chips note-form-tags" aria-label="登録済みのタグ">
+          {ownTags.map((t) => (
+            <button type="button" class={`chip-btn${current.has(t) ? ' on' : ''}`} aria-pressed={current.has(t)} onClick={() => toggle(t)}>
+              {hashtag(t)}
+            </button>
+          ))}
+        </div>
+      )}
       <div class="note-form-buttons">
         <button type="submit" disabled={saving}>保存</button>
         <button type="button" class="text-btn" onClick={onCancel}>キャンセル</button>
